@@ -547,6 +547,12 @@ export class HexScene3D {
       attack: 0xef4444,
       spell: 0xf59e0b,
       selected: 0xfacc15,
+      declared: 0xfb923c,
+      target: 0xef4444,
+      attacker: 0xef4444,
+      blocker: 0x4ade80,
+      blockable: 0xf472b6,
+      blocking: 0x38bdf8,
     };
     for (const [key, mesh] of this.hexMeshes.entries()) {
       const mode = highlights[key];
@@ -596,12 +602,14 @@ export class HexScene3D {
       const canActNow =
         engine.winner === null &&
         engine.stack.length === 0 &&
-        u.owner === engine.activePlayer &&
-        (engine.mode !== "ai" || u.owner === 0) &&
-        u.isCombatant && !u.sick && !u.tapped && !u.pacified &&
+        ((u.owner === engine.activePlayer &&
+        (engine.mode !== "ai" || u.owner === 0)) ||
+        (engine.phase === "COMBAT" && engine.combat && engine.combat.step === "block" && u.owner === 1 - engine.activePlayer && !(engine.mode === "ai" && u.owner === 1))) &&
+        u.isCombatant && !u.tapped && !u.pacified && (!u.sick || (engine.combat && engine.combat.step === "block")) &&
         (
           (engine.phase === "MOVE" && u.moveLeft > 0) ||
-          (engine.phase === "COMBAT" && !u.attacked && engine.getAttackableTargets(u).length > 0)
+          (engine.phase === "COMBAT" && !u.attacked && engine.getAttackableTargets(u).length > 0) ||
+          (engine.phase === "COMBAT" && engine.combat && engine.combat.step === "block" && u.owner === 1 - engine.activePlayer && engine.legalBlocksFor(u.id).length > 0)
         );
       const model = this.buildUnitModel(u, engine.getUnitPower(u), engine.getUnitToughness(u), canActNow);
       model.position.set(pos.x, HEX_H / 2, pos.z);

@@ -797,6 +797,13 @@ export function runSmartAiStep(engine, playerIdx) {
 
   // --- COMBAT PHASE ---
   if (engine.phase === "COMBAT") {
+    const step = engine.combatStep();
+    if (step === "block") return "blocks"; // waiting for the defender to assign blockers
+    if (step === "resolved") {
+      engine.nextPhase();
+      return "step";
+    }
+
     // 1. Check for combat trick (Giant Growth) before swinging!
     const trick = tryCombatInstant(engine, playerIdx);
     if (trick) {
@@ -804,7 +811,7 @@ export function runSmartAiStep(engine, playerIdx) {
       return "cast";
     }
 
-    // 2. Pick best attacker (ranged first, then first strike, then highest power)
+    // 2. Declare attackers one at a time (ranged first, then first strike, then highest power)
     const attackers = engine.units
       .filter(u => u.owner === playerIdx && u.isCombatant && !u.sick && !u.tapped && !u.pacified && !u.attacked)
       .sort((a, b) => {
@@ -825,11 +832,18 @@ export function runSmartAiStep(engine, playerIdx) {
       // Only attack if the expected value is positive (or slightly negative when desperate)
       const minScore = (me.hp <= 6 && bestT?.kind === "unit") ? -1.5 : 0.25;
       if (bestT && bestScore >= minScore) {
-        engine.attackTarget(att.id, bestT);
+        engine.declareAttack(att.id, bestT);
         return "step";
       } else {
         att.attacked = true; // Intentionally hold back rather than suicide into a wall/deathtouch!
       }
+    }
+
+    // 3. All attackers declared: defender assigns blockers (or the step is skipped), then dice resolve.
+    if (engine.declaredAttacks().length > 0) {
+      const fin = engine.finishDeclarations();
+      if (fin.waitingForBlocks) return "blocks";
+      return "step";
     }
 
     engine.nextPhase();

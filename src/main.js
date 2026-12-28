@@ -11,6 +11,7 @@ let selectedUnitId = null;
 let aiTimer = null;
 let undoStack = [];
 let waitingForInstantResponse = null; // null | { kind: "stack" | "before_combat" }
+let blockSel = null; // { kind: "blocker" | "attacker", id } during the declare-blockers step
 
 let currentDeck1 = buildPreconDeck("Gruul Aggro");
 let currentDeck2 = buildPreconDeck("Azorius Control");
@@ -35,6 +36,7 @@ function performUndo() {
   waitingForInstantResponse = null;
   selectedHandIdx = null;
   selectedUnitId = null;
+  blockSel = null;
   const snap = undoStack.pop();
   engine.restore(snap);
   setInspectorVisible(false);
@@ -46,6 +48,7 @@ function initGame(deck1, deck2, mode) {
   selectedHandIdx = null;
   selectedUnitId = null;
   waitingForInstantResponse = null;
+  blockSel = null;
   clearUndo();
   engine = new HexMagicEngine(deck1, deck2, mode);
   $("victory-modal").classList.add("hidden");
@@ -59,7 +62,18 @@ function initGame(deck1, deck2, mode) {
   render();
 }
 
+function isBlockStep() {
+  return !!engine && engine.winner === null && engine.phase === "COMBAT" && engine.combatStep() === "block";
+}
+function playerIsBlocking() {
+  return isBlockStep() && !engine.defenderIsAi();
+}
+function declaredList() {
+  return engine.declaredAttacks();
+}
+
 function getViewingPlayer() {
+  if (playerIsBlocking()) return engine.defenderIdx();
   if (engine.mode === "ai") return 0;
   return engine.stack.length > 0 ? engine.priorityPlayer : engine.activePlayer;
 }
@@ -93,6 +107,53 @@ function computeHighlights() {
       }
     }
     return hl;
+  }
+
+  // 1b. Declare blockers step (the defender assigns blocks on the board)
+  if (isBlockStep()) {
+    const decls = declaredList();
+    for (const d of decls) {
+      const att = engine.units.find(x => x.id === d.attackerId);
+      if (att) hl[`${att.c},${att.r}`] = "attacker";
+      hl[`${d.target.c},${d.target.r}`] = "target";
+      if (d.blockerId != null) {
+        const b = engine.units.find(x => x.id === d.blockerId);
+        if (b) hl[`${b.c},${b.r}`] = "blocking";
+      }
+    }
+    if (playerIsBlocking()) {
+      if (blockSel && blockSel.kind === "blocker") {
+        const b = engine.units.find(x => x.id === blockSel.id);
+        if (b) hl[`${b.c},${b.r}`] = "selected";
+        for (const aid of engine.legalBlocksFor(blockSel.id)) {
+          const att = engine.units.find(x => x.id === aid);
+          if (att) hl[`${att.c},${att.r}`] = "blockable";
+        }
+      } else if (blockSel && blockSel.kind === "attacker") {
+        const att = engine.units.find(x => x.id === blockSel.id);
+        if (att) hl[`${att.c},${att.r}`] = "selected";
+        for (const bid of engine.legalBlockersFor(blockSel.id)) {
+          const b = engine.units.find(x => x.id === bid);
+          if (b && !decls.some(d => d.blockerId === bid)) hl[`${b.c},${b.r}`] = "blocker";
+        }
+      } else {
+        for (const u of engine.units) {
+          if (u.owner !== engine.defenderIdx()) continue;
+          if (decls.some(d => d.blockerId === u.id)) continue;
+          if (engine.legalBlocksFor(u.id).length > 0) hl[`${u.c},${u.r}`] = "blocker";
+        }
+      }
+    }
+    return hl;
+  }
+
+  // 1c. Declared (not yet resolved) attacks: mark attackers and their targets
+  if (engine.phase === "COMBAT" && engine.combatStep() === "declare") {
+    for (const d of declaredList()) {
+      const att = engine.units.find(x => x.id === d.attackerId);
+      if (att) hl[`${att.c},${att.r}`] = "declared";
+      if (!hl[`${d.target.c},${d.target.r}`]) hl[`${d.target.c},${d.target.r}`] = "target";
+    }
   }
 
   // 2. Unit selected on board
@@ -157,6 +218,26 @@ function computeAutoHint() {
     }
   }
 
+  // Priority 1b: Declare blockers (player is defending against Gameboy)
+  if (playerIsBlocking()) {
+    const decls = declaredList();
+    const nBlocked = decls.filter(d => d.blockerId != null).length;
+    const confirm = { label: nBlocked > 0 ? `✓ Confirm Blocks (${nBlocked})` : "✓ No Blocks", cls: "btn-accent", onClick: confirmPlayerBlocks };
+    let text;
+    if (blockSel && blockSel.kind === "blocker") {
+      const b = engine.units.find(x => x.id === blockSel.id);
+      text = `🛡 Tap a glowing attacker for ${b ? b.card.name : "this unit"} to block.`;
+    } else if (blockSel && blockSel.kind === "attacker") {
+      const a = engine.units.find(x => x.id === blockSel.id);
+      text = `🛡 Tap a glowing unit to block ${a ? a.card.name : "this attacker"}.`;
+    } else {
+      text = `🛡 Gameboy declared ${decls.length} attack${decls.length === 1 ? "" : "s"}! Tap your glowing unit, then the attacker it blocks.`;
+    }
+    const actions = [confirm];
+    if (blockSel) actions.push({ label: "Cancel", cls: "btn-mini", onClick: () => { blockSel = null; render(); } });
+    return { text, urgent: true, actions };
+  }
+
   // Priority 2: Card selected in hand
   const viewer = getViewingPlayer();
   if (selectedHandIdx !== null) {
@@ -215,6 +296,26 @@ function computeAutoHint() {
   }
 
   if (engine.phase === "COMBAT") {
+    const decls = engine.combatStep() === "declare" ? declaredList() : [];
+    if (decls.length > 0 && engine.combatStep() === "declare") {
+      const confirm = { label: `✓ Confirm Attackers (${decls.length})`, cls: "btn-accent", onClick: confirmPlayerAttackers };
+      if (selectedUnitId !== null) {
+        const u = engine.units.find(x => x.id === selectedUnitId);
+        if (u && u.owner === viewer && decls.some(d => d.attackerId === u.id)) {
+          return { text: `${u.card.name} is declared as an attacker.`, urgent: true, actions: [
+            { label: "Undo this attack", cls: "btn-mini", onClick: () => { pushUndo(); engine.undeclareAttack(u.id); selectedUnitId = null; render(); } },
+            confirm,
+          ] };
+        }
+        if (u && u.owner === viewer && engine.getAttackableTargets(u).length > 0) {
+          return { text: `Tap a red-highlighted target to attack with ${u.card.name}, or confirm your attackers.`, urgent: true, actions: [confirm] };
+        }
+      }
+      return { text: `${decls.length} attack${decls.length === 1 ? "" : "s"} declared. Add more, or confirm attackers so blocks can be assigned.`, urgent: true, actions: [confirm] };
+    }
+    if (engine.combatStep() === "resolved") {
+      return { text: "Combat resolved. Tap Main 2 → to continue." };
+    }
     if (selectedUnitId !== null) {
       const u = engine.units.find(x => x.id === selectedUnitId);
       if (u && u.owner === viewer) {
@@ -314,6 +415,13 @@ function render() {
   const nextBtn = $("btn-next");
   if (waitingForInstantResponse) {
     nextBtn.textContent = waitingForInstantResponse.kind === "stack" ? "✓ Let Resolve" : "✓ Continue";
+    nextBtn.disabled = false;
+  } else if (playerIsBlocking()) {
+    const nBlocked = declaredList().filter(d => d.blockerId != null).length;
+    nextBtn.textContent = nBlocked > 0 ? "✓ Confirm Blocks" : "✓ No Blocks";
+    nextBtn.disabled = false;
+  } else if (engine.phase === "COMBAT" && engine.combatStep() === "declare" && declaredList().length > 0 && !(engine.mode === "ai" && engine.activePlayer === 1)) {
+    nextBtn.textContent = "✓ Confirm Attackers";
     nextBtn.disabled = false;
   } else if (engine.mode === "ai" && engine.activePlayer === 1) {
     nextBtn.textContent = "Gameboy...";
@@ -442,7 +550,7 @@ function onHandCardClick(idx) {
   showInspectorForCard(card, idx);
 
   // If waiting on Gameboy (and not in an instant response window), only allow inspecting
-  if (engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse) return;
+  if (engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse && !playerIsBlocking()) return;
 
   if (!isCardPlayableNow(viewer, card)) {
     return;
@@ -587,6 +695,16 @@ function onHexClick(c, r) {
     }
   }
 
+  // 1b. Declare blockers: defender taps its units and the attackers they block
+  if (isBlockStep()) {
+    if (playerIsBlocking()) onBlockHexClick(c, r);
+    else {
+      const u = engine.getUnitAt(c, r);
+      if (u) showInspectorForUnit(u);
+    }
+    return;
+  }
+
   // If Gameboy is thinking, allow inspecting units only
   if (engine.mode === "ai" && engine.activePlayer === 1) {
     const u = engine.getUnitAt(c, r);
@@ -607,12 +725,11 @@ function onHexClick(c, r) {
           render();
           return;
         }
-      } else if (engine.phase === "COMBAT") {
+      } else if (engine.phase === "COMBAT" && engine.combatStep() === "declare") {
         const tgt = engine.getAttackableTargets(sel).find(t => t.c === c && t.r === r);
         if (tgt) {
-          clearUndo(); // Dice RNG revealed -> clear undo stack
-          const res = engine.attackTarget(sel.id, tgt);
-          if (res.ok) showDiceRoll(res.roll);
+          pushUndo();
+          engine.declareAttack(sel.id, tgt);
           selectedUnitId = null;
           setInspectorVisible(false);
           render();
@@ -633,6 +750,92 @@ function onHexClick(c, r) {
     setInspectorVisible(false);
     render();
   }
+}
+
+function onBlockHexClick(c, r) {
+  const defender = engine.defenderIdx();
+  const decls = declaredList();
+  const u = engine.getUnitAt(c, r);
+  const declHere = u ? decls.find(d => d.attackerId === u.id) : null;
+
+  if (blockSel && blockSel.kind === "blocker") {
+    if (declHere && engine.legalBlocksFor(blockSel.id).includes(declHere.attackerId)) {
+      engine.assignBlock(blockSel.id, declHere.attackerId);
+      blockSel = null;
+      render();
+      return;
+    }
+  } else if (blockSel && blockSel.kind === "attacker") {
+    if (u && u.owner === defender && engine.legalBlocksFor(u.id).includes(blockSel.id)) {
+      engine.assignBlock(u.id, blockSel.id);
+      blockSel = null;
+      render();
+      return;
+    }
+  }
+
+  if (u && u.owner === defender) {
+    const assigned = decls.find(d => d.blockerId === u.id);
+    if (assigned && !(blockSel && blockSel.kind === "blocker" && blockSel.id === u.id)) {
+      // Tapping an assigned blocker removes its block
+      engine.unassignBlock(u.id);
+      blockSel = null;
+      render();
+      return;
+    }
+    if (engine.legalBlocksFor(u.id).length > 0) {
+      blockSel = (blockSel && blockSel.kind === "blocker" && blockSel.id === u.id) ? null : { kind: "blocker", id: u.id };
+      showInspectorForUnit(u);
+      render();
+      return;
+    }
+  }
+
+  if (declHere) {
+    blockSel = (blockSel && blockSel.kind === "attacker" && blockSel.id === u.id) ? null : { kind: "attacker", id: declHere.attackerId };
+    showInspectorForUnit(u);
+    render();
+    return;
+  }
+
+  blockSel = null;
+  if (u) showInspectorForUnit(u);
+  else setInspectorVisible(false);
+  render();
+}
+
+function showRolls(rolls) {
+  for (const roll of rolls || []) showDiceRoll(roll);
+}
+
+// Player (attacker) locks in declared attackers.
+function confirmPlayerAttackers() {
+  if (!engine || engine.phase !== "COMBAT" || engine.combatStep() !== "declare") return;
+  if (engine.mode === "ai" && engine.activePlayer !== 0) return;
+  if (engine.stack.length > 0) return;
+  if (declaredList().length === 0) return;
+  selectedUnitId = null;
+  selectedHandIdx = null;
+  setInspectorVisible(false);
+  const fin = engine.finishDeclarations();
+  if (!fin.waitingForBlocks) {
+    clearUndo(); // Dice RNG revealed -> clear undo stack
+    showRolls(fin.rolls);
+  }
+  render();
+}
+
+// Player (defender) locks in blockers; combat resolves.
+function confirmPlayerBlocks() {
+  if (!playerIsBlocking()) return;
+  blockSel = null;
+  selectedUnitId = null;
+  setInspectorVisible(false);
+  const res = engine.confirmBlocks();
+  clearUndo();
+  showRolls(res.rolls);
+  render();
+  if (engine.winner === null && engine.mode === "ai" && engine.activePlayer === 1) scheduleAiTurn();
 }
 
 function setInspectorVisible(visible) {
@@ -803,7 +1006,7 @@ function playNextDice() {
   document.body.classList.add("dice-open");
   tray.innerHTML =
     '<div class="dice-who">' + who + ' attacks</div>' +
-    '<div class="dice-title">' + roll.attackerName + ' → ' + roll.targetName + '</div>' +
+    '<div class="dice-title">' + roll.attackerName + ' → ' + roll.targetName + (roll.blocked ? ' 🛡 blocked' + (roll.declaredTargetName ? ' (was → ' + roll.declaredTargetName + ')' : '') : '') + '</div>' +
     '<div class="dice-thresh">' + thresholdWords(roll) + ' · 1d6 per Power · 6 = crit (2 dmg)</div>' +
     '<div class="dice-cols"><div class="dice-col">' +
     '<div class="dice-row" id="dice-att-row">' + diceFacesHtml(roll.attRoll, false) + '</div>' +
@@ -950,6 +1153,7 @@ function resolveStackClick() {
   }
 }
 
+let aiRollSeqSeen = 0;
 function scheduleAiTurn() {
   if (aiTimer) clearTimeout(aiTimer);
   if (engine.winner !== null || engine.mode !== "ai" || engine.activePlayer !== 1) return;
@@ -961,8 +1165,16 @@ function scheduleAiTurn() {
     const prevPhase = engine.phase;
     const prevDiceTs = engine.lastDiceRoll?.ts || 0;
     const res = engine.runAiPhaseStep(1);
-    if (engine.lastDiceRoll && engine.lastDiceRoll.ts !== prevDiceTs) {
+    if ((engine.combatRollSeq || 0) !== aiRollSeqSeen) {
+      aiRollSeqSeen = engine.combatRollSeq || 0;
+      showRolls(engine.lastCombatRolls || []);
+    } else if (engine.lastDiceRoll && engine.lastDiceRoll.ts !== prevDiceTs) {
       showDiceRoll(engine.lastDiceRoll);
+    }
+    if (res === "blocks") {
+      blockSel = null;
+      render();
+      return; // Pause: the player assigns blockers and confirms
     }
 
     // 1. Gameboy cast a spell -> check if Player 1 has a playable Instant!
@@ -1085,6 +1297,14 @@ window.addEventListener("DOMContentLoaded", () => {
       return;
     }
     if (engine.winner !== null) return;
+    if (playerIsBlocking()) {
+      confirmPlayerBlocks();
+      return;
+    }
+    if (engine.phase === "COMBAT" && engine.combatStep() === "declare" && declaredList().length > 0 && !(engine.mode === "ai" && engine.activePlayer === 1)) {
+      confirmPlayerAttackers();
+      return;
+    }
     selectedHandIdx = null;
     selectedUnitId = null;
     setInspectorVisible(false);

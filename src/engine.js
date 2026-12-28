@@ -83,6 +83,9 @@ export class HexMagicEngine {
     this.lastVfx = []; // { type: "burst"|"beam"|"hit", hex, color }
     this.fxSeq = 0;
     this.fxEvents = []; // Presentation-only animation cues (moves, hits, deaths). Never read by rules or AI.
+    this.combat = { step: "declare", attacks: [] }; // Declare attackers -> declare blockers -> resolve
+    this.lastCombatRolls = [];
+    this.combatRollSeq = 0;
 
     this.addLog(`Match started vs ${this.players[1].name}! Destroy the enemy Tower (20 HP).`);
     this.startTurn(true);
@@ -102,6 +105,7 @@ export class HexMagicEngine {
       priorityPlayer: this.priorityPlayer,
       log: this.log,
       lastDiceRoll: this.lastDiceRoll,
+      combat: this.combat,
     });
   }
 
@@ -119,6 +123,7 @@ export class HexMagicEngine {
     this.priorityPlayer = s.priorityPlayer;
     this.log = s.log;
     this.lastDiceRoll = s.lastDiceRoll;
+    this.combat = s.combat || { step: "declare", attacks: [] };
     this.lastVfx = [];
     this.fxEvents = [];
     this.restoredAt = (this.restoredAt || 0) + 1; // UI uses this to skip animations after Undo
@@ -217,6 +222,7 @@ export class HexMagicEngine {
   }
 
   getAttackableTargets(unit) {
+    if (this.combat && this.combat.step !== "declare") return [];
     if (!unit || !unit.isCombatant || unit.sick || unit.tapped || unit.pacified || unit.attacked) return [];
     const owner = unit.owner;
     const opp = this.players[1 - owner];
@@ -266,6 +272,7 @@ export class HexMagicEngine {
     const p = this.players[this.activePlayer];
     this.phase = "MAIN1";
     this.priorityPlayer = this.activePlayer;
+    this.combat = { step: "declare", attacks: [] };
     p.landPlayedThisTurn = false;
 
     for (const u of this.units) {
@@ -585,14 +592,221 @@ export class HexMagicEngine {
     return { dice, dmg, hits, crits, hitOn, lethal: isDeathtouch && hits > 0 };
   }
 
-  attackTarget(unitId, target) {
+  // ---------- Declare attackers / declare blockers ----------
+  combatStep() {
+    if (!this.combat) this.combat = { step: "declare", attacks: [] };
+    return this.combat.step;
+  }
+
+  defenderIdx() { return 1 - this.activePlayer; }
+
+  declaredAttacks() {
+    return (this.combat && this.combat.attacks) || [];
+  }
+
+  targetLabel(target) {
+    if (target.kind === "tower") {
+      const opp = this.players[target.owner];
+      return opp.name === "You" ? "Your Tower" : `${opp.name}'s Tower`;
+    }
+    const u = this.units.find(x => x.id === target.unitId);
+    return u ? u.card.name : "a fallen unit";
+  }
+
+  // Declare one attacker and its target. Nothing is rolled until blockers are assigned.
+  declareAttack(unitId, target) {
     if (this.winner !== null || this.phase !== "COMBAT" || this.stack.length > 0) return { ok: false };
+    if (this.combatStep() !== "declare") return { ok: false, reason: "Attackers are already declared." };
     const att = this.units.find(x => x.id === unitId);
     if (!att || att.owner !== this.activePlayer || att.sick || att.tapped || att.pacified || att.attacked) return { ok: false };
-
-    const valid = this.getAttackableTargets(att);
-    const match = valid.find(t => t.kind === target.kind && t.c === target.c && t.r === target.r);
+    const match = this.getAttackableTargets(att).find(t => t.kind === target.kind && t.c === target.c && t.r === target.r);
     if (!match) return { ok: false, reason: "Target out of range" };
+    att.attacked = true; // locked in as an attacker
+    const decl = { attackerId: att.id, target: { kind: match.kind, c: match.c, r: match.r, unitId: match.unitId ?? null, owner: match.owner ?? null }, blockerId: null };
+    this.combat.attacks.push(decl);
+    this.addLog(`${att.card.name} attacks ${this.targetLabel(decl.target)} (declared).`);
+    return { ok: true };
+  }
+
+  undeclareAttack(unitId) {
+    if (this.combatStep() !== "declare") return { ok: false };
+    const i = this.combat.attacks.findIndex(a => a.attackerId === unitId);
+    if (i < 0) return { ok: false };
+    this.combat.attacks.splice(i, 1);
+    const att = this.units.find(x => x.id === unitId);
+    if (att) att.attacked = false;
+    return { ok: true };
+  }
+
+  // Can `blocker` (a defending unit) block the declared attack `decl`?
+  canBlock(blocker, decl) {
+    if (!blocker || !decl) return false;
+    const defender = this.defenderIdx();
+    if (blocker.owner !== defender || !blocker.isCombatant || blocker.pacified || blocker.tapped) return false;
+    if (blocker.card.type === "planeswalker") return false;
+    const att = this.units.find(x => x.id === decl.attackerId);
+    if (!att) return false;
+    const d = hexDist(blocker, att);
+    const rangedBlock = blocker.range > 1;
+    if (!(d === 1 || (d === 2 && rangedBlock))) return false;
+    if (att.keywords.includes("flying")) {
+      const canCatchFlyers = blocker.keywords.includes("flying") || blocker.keywords.includes("reach");
+      // Tower Garrison: ground defenders adjacent to their own Tower can intercept Flyers attacking that Tower.
+      const garrison = decl.target.kind === "tower" && hexDist(blocker, this.players[defender].tower) === 1;
+      if (!canCatchFlyers && !garrison) return false;
+    }
+    return true;
+  }
+
+  legalBlocksFor(blockerId) {
+    const b = this.units.find(x => x.id === blockerId);
+    if (!b) return [];
+    return this.declaredAttacks().filter(d => this.canBlock(b, d)).map(d => d.attackerId);
+  }
+
+  legalBlockersFor(attackerId) {
+    const d = this.declaredAttacks().find(a => a.attackerId === attackerId);
+    if (!d) return [];
+    return this.units.filter(u => this.canBlock(u, d)).map(u => u.id);
+  }
+
+  anyLegalBlock() {
+    return this.declaredAttacks().some(d => this.units.some(u => this.canBlock(u, d)));
+  }
+
+  defenderIsAi() {
+    return this.mode === "ai" && this.defenderIdx() === 1;
+  }
+
+  // Attacker locks in declarations. Returns { waitingForBlocks, rolls }.
+  finishDeclarations() {
+    if (this.phase !== "COMBAT" || this.combatStep() !== "declare") return { ok: false };
+    if (this.combat.attacks.length === 0) return { ok: true, waitingForBlocks: false, rolls: [] };
+    if (this.anyLegalBlock()) {
+      if (this.defenderIsAi()) {
+        this.combat.step = "block";
+        this.aiAssignBlocks();
+        return { ok: true, waitingForBlocks: false, rolls: this.resolveCombat() };
+      }
+      this.combat.step = "block";
+      this.addLog(`${this.players[this.defenderIdx()].name}: assign blockers.`);
+      return { ok: true, waitingForBlocks: true, rolls: [] };
+    }
+    return { ok: true, waitingForBlocks: false, rolls: this.resolveCombat() };
+  }
+
+  assignBlock(blockerId, attackerId) {
+    if (this.combatStep() !== "block") return { ok: false };
+    const b = this.units.find(x => x.id === blockerId);
+    const d = this.declaredAttacks().find(a => a.attackerId === attackerId);
+    if (!b || !d || !this.canBlock(b, d)) return { ok: false, reason: "That unit can't block that attacker." };
+    for (const a of this.combat.attacks) if (a.blockerId === blockerId) a.blockerId = null; // one attacker per blocker
+    d.blockerId = blockerId; // a new blocker replaces the previous one on this attacker
+    return { ok: true };
+  }
+
+  unassignBlock(blockerId) {
+    if (this.combatStep() !== "block") return { ok: false };
+    let changed = false;
+    for (const a of this.combat.attacks) if (a.blockerId === blockerId) { a.blockerId = null; changed = true; }
+    return { ok: changed };
+  }
+
+  confirmBlocks() {
+    if (this.combatStep() !== "block") return { ok: false, rolls: [] };
+    return { ok: true, rolls: this.resolveCombat() };
+  }
+
+  // Gameboy's blocking choices: protect the Tower, and take good trades.
+  aiAssignBlocks() {
+    const defender = this.defenderIdx();
+    const used = new Set();
+    const decls = this.declaredAttacks().slice().sort((a, b) => (b.target.kind === "tower") - (a.target.kind === "tower"));
+    for (const d of decls) {
+      const att = this.units.find(x => x.id === d.attackerId);
+      if (!att) continue;
+      const cands = this.units.filter(u => !used.has(u.id) && this.canBlock(u, d));
+      let best = null, bestScore = 0.2;
+      for (const b of cands) {
+        const bd = hexDist(att, b);
+        const rangedHit = bd > 1;
+        const hitOn = rangedHit ? 4 : (att.movedDist >= 2 ? 2 : 3);
+        const attPow = this.getUnitPower(att);
+        const expDmg = attPow * (7 - hitOn) / 6 + attPow / 6; // hits + crits
+        const bTough = this.getUnitToughness(b) - b.damage;
+        const bDies = att.keywords.includes("deathtouch") ? expDmg > 0.3 : expDmg >= bTough;
+        const bVal = (this.getUnitPower(b) + this.getUnitToughness(b)) / 2 + 0.5;
+        const garrison = hexDist(att, this.players[defender].tower) === 1;
+        const bCounters = bd === 1 && this.getUnitPower(b) > 0 &&
+          (!att.keywords.includes("flying") || b.keywords.includes("flying") || b.keywords.includes("reach") || b.range > 1 || garrison);
+        const expCounter = bCounters ? this.getUnitPower(b) * 4 / 6 + this.getUnitPower(b) / 6 : 0;
+        const attDies = expCounter >= this.getUnitToughness(att) - att.damage;
+        let score;
+        if (d.target.kind === "tower") {
+          const threat = Math.min(expDmg, this.players[defender].hp);
+          score = threat * 2.2 - (bDies ? bVal * 0.8 : 0) + (attDies ? 1.5 : 0);
+          if (expDmg >= this.players[defender].hp) score += 50; // never let the Tower fall if a block can stop it
+        } else {
+          const t = this.units.find(x => x.id === d.target.unitId);
+          if (!t) continue;
+          const tVal = (this.getUnitPower(t) + this.getUnitToughness(t)) / 2 + 0.5;
+          const tDies = expDmg >= this.getUnitToughness(t) - t.damage;
+          score = (tDies ? tVal * 1.2 : tVal * 0.3) - (bDies ? bVal : bVal * 0.15) + (attDies ? (this.getUnitPower(att) + this.getUnitToughness(att)) / 2 * 0.8 : 0);
+        }
+        if (score > bestScore) { bestScore = score; best = b; }
+      }
+      if (best) {
+        d.blockerId = best.id;
+        used.add(best.id);
+      }
+    }
+  }
+
+  // Resolve every declared attack (blocked ones are redirected onto their blocker).
+  resolveCombat() {
+    const rolls = [];
+    const decls = this.combat.attacks.slice();
+    for (const d of decls) {
+      const att = this.units.find(x => x.id === d.attackerId);
+      if (!att || this.winner !== null) continue;
+      let target = d.target;
+      let blockedBy = null;
+      let declaredName = this.targetLabel(d.target);
+      if (d.blockerId != null) {
+        const b = this.units.find(x => x.id === d.blockerId);
+        if (b) {
+          blockedBy = b;
+          target = { kind: "unit", c: b.c, r: b.r, unitId: b.id };
+        }
+      }
+      if (target.kind === "unit" && !this.units.some(x => x.id === target.unitId)) {
+        this.addLog(`${att.card.name}'s attack on ${declaredName} fizzled (target already destroyed).`);
+        if (!att.keywords.includes("vigilance")) att.tapped = true;
+        continue;
+      }
+      if (blockedBy) this.addLog(`🛡 ${blockedBy.card.name} blocks ${att.card.name}! The attack is redirected onto ${blockedBy.card.name}.`);
+      const res = this.resolveAttack(att.id, target, { blocked: !!blockedBy, declaredName });
+      if (res && res.roll) rolls.push(res.roll);
+    }
+    this.combat = { step: "resolved", attacks: [] };
+    this.lastCombatRolls = rolls;
+    this.combatRollSeq = (this.combatRollSeq || 0) + 1;
+    return rolls;
+  }
+
+  // Immediate attack (declare + resolve with no blockers). Kept for compatibility.
+  attackTarget(unitId, target) {
+    const d = this.declareAttack(unitId, target);
+    if (!d.ok) return d;
+    const decl = this.combat.attacks.find(a => a.attackerId === unitId);
+    const res = this.resolveAttack(unitId, decl ? decl.target : target, {});
+    this.combat.attacks = this.combat.attacks.filter(a => a.attackerId !== unitId);
+    return res;
+  }
+
+  resolveAttack(unitId, target, opts = {}) {
+    const att = this.units.find(x => x.id === unitId);
+    if (!att) return { ok: false };
 
     const me = this.players[att.owner];
     const opp = this.players[1 - att.owner];
@@ -680,6 +894,8 @@ export class HexMagicEngine {
       isRanged,
       attRoll,
       counterRoll,
+      blocked: !!opts.blocked,
+      declaredTargetName: opts.blocked ? opts.declaredName : null,
       ts: Date.now(),
     };
     if (fxInfo) {
@@ -696,6 +912,7 @@ export class HexMagicEngine {
     const idx = PHASES.indexOf(this.phase);
     if (idx < PHASES.length - 1) {
       this.phase = PHASES[idx + 1];
+      if (this.phase === "COMBAT") this.combat = { step: "declare", attacks: [] };
       this.addLog(`— ${this.players[this.activePlayer].name}: ${this.phase} Phase —`);
     } else {
       // End step: heal surviving units, discard down to 7, pass turn

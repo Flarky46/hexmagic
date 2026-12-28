@@ -98,6 +98,13 @@ export async function fetchScryfallCard(name) {
 function scryfallToHexCard(data) {
   const name = data.name;
   if (BUILTIN_CARDS[name]) return { ...BUILTIN_CARDS[name], keywords: [...(BUILTIN_CARDS[name].keywords || [])] };
+  const card = scryfallToHexCardInner(data);
+  // Presentation-only: lets the 3D view pick a figure that matches the creature type.
+  if (card && data.type_line) card.typeLine = data.type_line;
+  return card;
+}
+
+function scryfallToHexCardInner(data) {
 
   const tl = (data.type_line || "").toLowerCase();
   const oracle = (data.oracle_text || "").toLowerCase();

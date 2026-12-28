@@ -672,7 +672,7 @@ export class HexMagicEngine {
     };
     if (fxInfo) {
       this.lastDiceRoll.fxId = ++this.fxSeq;
-      this.pushFx({ type: "attack", fxId: this.lastDiceRoll.fxId, attackerId: attId, attackerHex: attHex, attackerOwner: att.owner, ...fxInfo });
+      this.pushFx({ type: "attack", fxId: this.lastDiceRoll.fxId, attackerId: attId, attackerHex: attHex, attackerOwner: att.owner, ...fxInfo, crits: attRoll.crits, counterCrits: counterRoll ? counterRoll.crits : 0 }); // crit counts are presentation-only (sound choice)
     }
     return { ok: true, roll: this.lastDiceRoll };
   }

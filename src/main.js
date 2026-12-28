@@ -2,6 +2,7 @@
 import { buildPreconDeck, fetchScryfallCard, getCachedImage, importDeckInput } from "./cards.js";
 import { HexMagicEngine } from "./engine.js";
 import { HexScene3D, hexToWorld } from "./scene3d.js";
+import { gameAudio } from "./audio.js";
 
 let engine = null;
 let scene3d = null;
@@ -50,6 +51,7 @@ function initGame(deck1, deck2, mode) {
   $("victory-modal").classList.add("hidden");
   resetDiceTray();
   pendingVictory = false;
+  pendingEndSound = null;
   $("inspector").classList.add("hidden");
   $("p1-name").textContent = mode === "ai" ? "You" : "Player 1";
   $("p2-name").textContent = mode === "ai" ? "Gameboy" : "Player 2";
@@ -229,7 +231,52 @@ function computeAutoHint() {
   return null;
 }
 
+// ---------- Sound cues from game events (presentation only) ----------
+let sndPrev = null;
+let pendingEndSound = null;
+function newLogLines(prev, cur) {
+  // log is newest-first; find how many lines were added on top of the previous log
+  for (let k = 0; k <= cur.length; k++) {
+    const tail = cur.slice(k);
+    if (tail.length <= prev.length && tail.every((l, i) => l === prev[i])) return cur.slice(0, k).reverse();
+  }
+  return [];
+}
+function playEndSound() {
+  if (!pendingEndSound) return;
+  const s = pendingEndSound;
+  pendingEndSound = null;
+  setTimeout(() => gameAudio.play(s), 350);
+}
+function observeSounds() {
+  if (!engine) return;
+  const restored = engine.restoredAt || 0;
+  const fresh = !sndPrev || sndPrev.engine !== engine || sndPrev.restored !== restored;
+  const log = engine.log.slice();
+  if (fresh) {
+    sndPrev = { engine, restored, log, winner: engine.winner };
+    pendingEndSound = null;
+    return;
+  }
+  const lines = newLogLines(sndPrev.log, log);
+  sndPrev.log = log;
+  for (const l of lines) {
+    if (/ played .+ \(\d+ lands\)\.$/.test(l)) gameAudio.play("land");
+    else if (/ cast .+ on the Stack!$/.test(l)) gameAudio.play("cast");
+    else if (/ deployed at /.test(l)) gameAudio.play("deploy");
+    else if (/ countered /.test(l)) gameAudio.play("counter");
+    else if (/ resolved as a 3D /.test(l) || / got \+/.test(l) || / enchanted /.test(l) || / was Pacified!$/.test(l)) gameAudio.play("spellResolve");
+  }
+  if (engine.winner !== null && sndPrev.winner === null) {
+    const won = engine.mode === "ai" ? engine.winner === 0 : true;
+    pendingEndSound = won ? "win" : "lose";
+    if (!diceTrayBusy()) playEndSound();
+  }
+  sndPrev.winner = engine.winner;
+}
+
 function render() {
+  observeSounds();
   const p1 = engine.players[0];
   const p2 = engine.players[1];
 
@@ -703,6 +750,7 @@ function playNextDice() {
     const row = $(rowId);
     if (row) row.innerHTML = diceFacesHtml(r, false);
   };
+  gameAudio.play("diceRoll", { dur: DICE_ROLL_MS });
   const cyc1 = setInterval(() => cycle("dice-att-row", roll.attRoll), 90);
   a.timers.push(cyc1);
 
@@ -714,6 +762,7 @@ function playNextDice() {
     if (res) res.innerHTML = resultWords(roll.attRoll);
     tray.classList.add("settled");
     a.settledAttack = true;
+    gameAudio.play("diceSettle");
     if (roll.fxId != null && scene3d) scene3d.onAttackDiceSettled(roll.fxId);
 
     if (hasCounter) {
@@ -722,6 +771,7 @@ function playNextDice() {
         if (blk) blk.classList.remove("hidden");
         const cyc2 = setInterval(() => cycle("dice-ctr-row", roll.counterRoll), 90);
         a.timers.push(cyc2);
+        gameAudio.play("diceRoll", { dur: DICE_COUNTER_ROLL_MS });
         a.timers.push(setTimeout(() => {
           clearInterval(cyc2);
           const crow = $("dice-ctr-row");
@@ -729,6 +779,7 @@ function playNextDice() {
           const cres = $("dice-ctr-res");
           if (cres) cres.innerHTML = "Counter: " + resultWords(roll.counterRoll);
           a.settledCounter = true;
+          gameAudio.play("diceSettle");
           if (roll.fxId != null && scene3d) scene3d.onCounterDiceSettled(roll.fxId);
           scheduleDiceEnd(a);
         }, DICE_COUNTER_ROLL_MS));
@@ -755,6 +806,7 @@ function endDice(a, hideNow) {
     setTimeout(() => { if (!diceActive) playNextDice(); }, 250);
   } else {
     flushVictory();
+    playEndSound();
   }
 }
 
@@ -792,6 +844,7 @@ function skipDiceToResult(a) {
     a.settledCounter = true;
   }
   if (roll.fxId != null && scene3d) scene3d.finishAttackFx(roll.fxId);
+  gameAudio.play("diceSettle");
   scheduleDiceEnd(a);
 }
 
@@ -875,12 +928,36 @@ function scheduleAiTurn() {
 }
 
 // Wire up UI events
+function updateSoundButton() {
+  const b = $("btn-sound");
+  if (!b) return;
+  b.innerHTML = gameAudio.muted ? "🔇<span class=\"snd-word\"> Muted</span>" : "🔊<span class=\"snd-word\"> Sound</span>";
+  b.classList.toggle("muted", gameAudio.muted);
+  b.setAttribute("aria-pressed", gameAudio.muted ? "true" : "false");
+  b.title = gameAudio.muted ? "Sound is off. Tap to turn music and effects on" : "Sound is on. Tap to mute music and effects";
+}
+
 window.addEventListener("DOMContentLoaded", () => {
   scene3d = new HexScene3D($("canvas-wrap"), onHexClick);
+
+  // Browsers only allow audio after a user gesture: start music + effects on the first tap/click/key.
+  const unlockAudio = () => { gameAudio.unlock(); };
+  window.addEventListener("pointerdown", unlockAudio, { capture: true, passive: true });
+  window.addEventListener("touchend", unlockAudio, { capture: true, passive: true });
+  window.addEventListener("keydown", unlockAudio, { capture: true });
+  updateSoundButton();
+  $("btn-sound").addEventListener("click", (e) => {
+    e.stopPropagation();
+    gameAudio.unlock();
+    gameAudio.toggleMute();
+    updateSoundButton();
+  });
 
   // Helper for automated UI verification (maps hex coords to screen coords for real mouse clicks)
   window.__hexmagic = {
     getEngine: () => engine,
+    audio: () => gameAudio.debug(),
+    scene: () => scene3d,
     hexToScreen: (c, r) => {
       const v = hexToWorld(c, r);
       v.y = 0.14;

@@ -2,6 +2,8 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { COLS, ROWS, P1_TOWER, P2_TOWER, LEYLINES, hexDist } from "./engine.js";
+import { buildFigure } from "./models.js";
+import { gameAudio } from "./audio.js";
 
 const HEX_RADIUS = 1.0;
 const HEX_H = 0.24;
@@ -138,6 +140,12 @@ export class HexScene3D {
   }
 
   // Fit the full 7x5 board + both towers inside the viewport (portrait or landscape)
+  isPortraitView() {
+    const w = this.container.clientWidth || 800;
+    const h = this.container.clientHeight || 600;
+    return w / h < 0.92;
+  }
+
   resetCamera() {
     const w = this.container.clientWidth || 800;
     const h = this.container.clientHeight || 600;
@@ -345,106 +353,27 @@ export class HexScene3D {
       this.animatedUnits.push({ type: "pulse", obj: teamRing, phase: unit.id });
     }
 
-    const arch = unit.card.archetype || "warrior";
-    const model = new THREE.Group();
-    model.scale.setScalar(1.08);
+    const fig = buildFigure(unit.card, { color: teamColor, glow: glowColor });
+    const model = fig.group;
+    model.scale.set(1.95, 1.8, 1.95);
+    // Figures face the enemy: player 0 sits at -X and faces +X, player 1 faces -X.
+    // Desktop: figures face the enemy. Portrait phone: the camera looks along the board from the
+    // player's side, so enemy-facing figures would show their backs; turn them toward the camera
+    // (3/4 view) so faces, ears and snouts are readable.
+    if (this.isPortraitView()) model.rotation.y = -Math.PI / 6;
+    else model.rotation.y = unit.owner === 0 ? Math.PI / 2 : -Math.PI / 2;
     grp.add(model);
-
-    if (arch === "flyer") {
-      model.position.y = 0.65;
-      const body = new THREE.Mesh(new THREE.ConeGeometry(0.24, 0.74, 6), bodyMat);
-      body.position.y = 0.36;
-      model.add(body);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), metalMat);
-      head.position.y = 0.8;
-      model.add(head);
-      const wingGeo = new THREE.BoxGeometry(0.66, 0.07, 0.28);
-      const wL = new THREE.Mesh(wingGeo, new THREE.MeshStandardMaterial({ color: accentColor, emissive: teamColor, emissiveIntensity: 0.3 }));
-      wL.position.set(-0.44, 0.54, 0);
-      wL.rotation.z = 0.35;
-      const wR = wL.clone();
-      wR.position.set(0.44, 0.54, 0);
-      wR.rotation.z = -0.35;
-      model.add(wL, wR);
-      this.animatedUnits.push({ type: "flyer", obj: model, wL, wR, phase: unit.id * 1.3 });
-    } else if (arch === "beast") {
-      const torso = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38, 0), bodyMat);
-      torso.position.y = 0.46;
-      torso.scale.set(1.15, 0.98, 1.0);
-      model.add(torso);
-      const hornGeo = new THREE.ConeGeometry(0.09, 0.34, 5);
-      const h1 = new THREE.Mesh(hornGeo, metalMat); h1.position.set(-0.24, 0.78, 0.14); h1.rotation.z = 0.4;
-      const h2 = new THREE.Mesh(hornGeo, metalMat); h2.position.set(0.24, 0.78, 0.14); h2.rotation.z = -0.4;
-      model.add(h1, h2);
-    } else if (arch === "archer") {
-      const cloak = new THREE.Mesh(new THREE.ConeGeometry(0.29, 0.8, 8), bodyMat);
-      cloak.position.y = 0.5;
-      model.add(cloak);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 10), darkMat);
-      head.position.y = 0.96;
-      model.add(head);
-      const bow = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.04, 6, 12, Math.PI), goldMat);
-      bow.position.set(0.28, 0.64, 0.12);
-      bow.rotation.z = -Math.PI / 2;
-      model.add(bow);
-    } else if (arch === "mage") {
-      const robe = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.31, 0.76, 8), bodyMat);
-      robe.position.y = 0.48;
-      model.add(robe);
-      const hat = new THREE.Mesh(new THREE.ConeGeometry(0.25, 0.44, 8), darkMat);
-      hat.position.y = 1.08;
-      model.add(hat);
-      const staff = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, 1.02, 6), metalMat);
-      staff.position.set(0.28, 0.6, 0.06);
-      const orb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 8, 8), goldMat);
-      orb.position.set(0.28, 1.14, 0.06);
-      model.add(staff, orb);
-    } else if (arch === "wall") {
-      const wall = new THREE.Mesh(new THREE.BoxGeometry(0.78, 0.74, 0.36), darkMat);
-      wall.position.y = 0.46;
-      model.add(wall);
-      for (const dx of [-0.26, 0, 0.26]) {
-        const merlon = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.2, 0.38), metalMat);
-        merlon.position.set(dx, 0.9, 0);
-        model.add(merlon);
-      }
-    } else if (arch === "shrine") {
-      const ob = new THREE.Mesh(new THREE.OctahedronGeometry(0.28, 0), goldMat);
-      ob.scale.set(0.85, 2.0, 0.85);
-      ob.position.y = 0.74;
-      model.add(ob);
-      this.animatedUnits.push({ type: "spin", obj: ob, phase: unit.id });
-    } else if (arch === "relic") {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.065, 8, 18), goldMat);
-      ring.position.y = 0.64;
-      model.add(ring);
-      this.animatedUnits.push({ type: "spin", obj: ring, phase: unit.id });
-    } else if (arch === "planeswalker") {
-      const body = new THREE.Mesh(new THREE.CylinderGeometry(0.21, 0.33, 0.98, 8), bodyMat);
-      body.position.y = 0.58;
-      model.add(body);
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 10), goldMat);
-      head.position.y = 1.2;
-      const halo = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.04, 8, 20), goldMat);
-      halo.position.y = 1.5;
-      halo.rotation.x = Math.PI / 2;
-      model.add(head, halo);
-      this.animatedUnits.push({ type: "spin", obj: halo, phase: unit.id });
-    } else {
-      const torso = new THREE.Mesh(new THREE.CylinderGeometry(0.23, 0.3, 0.7, 8), bodyMat);
-      torso.position.y = 0.45;
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), metalMat);
-      head.position.y = 0.94;
-      const shield = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.44, 0.34), darkMat);
-      shield.position.set(-0.27, 0.5, 0.08);
-      const sword = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.72, 0.09), metalMat);
-      sword.position.set(0.29, 0.8, 0.08);
-      sword.rotation.z = -0.25;
-      model.add(torso, head, shield, sword);
+    const arch = fig.figure;
+    if (fig.flyer && fig.wL && fig.wR) {
+      const hover = fig.hover ?? 0.45;
+      model.position.y = hover;
+      this.animatedUnits.push({ type: "flyer", obj: model, wL: fig.wL, wR: fig.wR, phase: unit.id * 1.3, baseY: hover, wLz: fig.wL.rotation.z, wRz: fig.wR.rotation.z });
     }
+    if (fig.spin) this.animatedUnits.push({ type: "spin", obj: fig.spin, phase: unit.id });
+    const badgeY = Math.max(1.62, (fig.top ?? 1.1) * 1.22 + (fig.flyer ? (fig.hover ?? 0.45) : 0) + 0.42);
 
     if (unit.tapped) {
-      model.rotation.y = Math.PI / 4;
+      model.rotation.y += Math.PI / 4;
       model.rotation.z = -0.22;
     }
     if (unit.pacified) {
@@ -472,11 +401,11 @@ export class HexScene3D {
       const bg = unit.sick ? "#334155" : (unit.owner === 0 ? "#1d4ed8" : "#b91c1c");
       const border = unit.tapped ? "#64748b" : (unit.movedDist >= 2 ? "#facc15" : (canActNow ? "#4ade80" : (unit.owner === 0 ? "#93c5fd" : "#fca5a5")));
       const sp = makeTextSprite(tag, bg, border, "#ffffff", 1.15);
-      sp.position.y = arch === "flyer" ? 2.05 : (arch === "planeswalker" ? 2.12 : 1.68);
+      sp.position.y = badgeY + (this.isPortraitView() ? 1.0 : 0.3);
       grp.add(sp);
     } else {
       const sp = makeTextSprite(unit.card.type === "artifact" ? "RELIC" : "SHRINE", "#422006", "#facc15", "#fef08a", 0.9);
-      sp.position.y = 1.55;
+      sp.position.y = 1.55 + (this.isPortraitView() ? 0.8 : 0.2);
       grp.add(sp);
     }
 
@@ -752,6 +681,7 @@ export class HexScene3D {
   slideUnit(unitId, from, to) {
     const v = this.unitViews.get(unitId);
     if (!v || !from || from.c == null) return;
+    gameAudio.play("move");
     const obj = v.group;
     const a = hexToWorld(from.c, from.r);
     const b = hexToWorld(to.c, to.r);
@@ -777,6 +707,7 @@ export class HexScene3D {
     const g = this.ghosts.get(id);
     if (!g || g.fading) return;
     g.fading = true;
+    gameAudio.play("death");
     const grp = g.group;
     const mats = [];
     grp.traverse(o => {
@@ -798,13 +729,15 @@ export class HexScene3D {
     });
   }
 
-  hitTower(owner, c, r, amount, hpAfter, delay = 0) {
+  hitTower(owner, c, r, amount, hpAfter, delay = 0, snd = "towerHit") {
     setTimeout(() => {
       const ref = this.towerRefs[owner];
       if (ref) {
         this.flashObject(ref.grp, amount > 0 ? 0xff3b3b : 0xffffff, 3);
         if (amount > 0) this.shakeObject(ref.grp);
       }
+      if (amount > 0) gameAudio.play(snd);
+      else if (snd !== "towerHit") gameAudio.play("miss");
       this.spawnBurst(c, r, amount > 0 ? 0xef4444 : 0x94a3b8);
       if (amount > 0) {
         this.floatText(c, r, "-" + amount, "tower-hit");
@@ -820,6 +753,7 @@ export class HexScene3D {
     const label = opts.label || null;
     setTimeout(() => {
       const grp = this.viewGroup(unitId);
+      if (opts.sfx !== false) gameAudio.play(amount > 0 ? "hit" : "miss");
       if (amount > 0) {
         this.flashObject(grp, 0xff3b3b, 3);
         this.shakeObject(grp);
@@ -869,10 +803,17 @@ export class HexScene3D {
     const ranged = ev.attackerHex && ev.targetHex && hexDist(ev.attackerHex, ev.targetHex) > 1;
     this.lunge(ev.attackerId, ev.attackerHex, ev.targetHex, ranged);
     const impactDelay = 160;
+    {
+      const crit = !!(ev.crits);
+      if (ev.targetKind !== "tower") {
+        const snd = ev.dmg > 0 ? (crit ? "crit" : "hit") : "miss";
+        setTimeout(() => gameAudio.play(snd), impactDelay);
+      }
+    }
     if (ev.targetKind === "tower") {
-      this.hitTower(ev.targetOwner, ev.targetHex.c, ev.targetHex.r, ev.dmg, ev.hpAfter, impactDelay);
+      this.hitTower(ev.targetOwner, ev.targetHex.c, ev.targetHex.r, ev.dmg, ev.hpAfter, impactDelay, ev.crits ? "crit" : "towerHit");
     } else {
-      this.hitUnit(ev.targetUnitId, ev.targetHex.c, ev.targetHex.r, ev.dmg, { delay: impactDelay, label: ev.lethal && ev.dmg > 0 ? "Deathtouch" : null });
+      this.hitUnit(ev.targetUnitId, ev.targetHex.c, ev.targetHex.r, ev.dmg, { sfx: false, delay: impactDelay, label: ev.lethal && ev.dmg > 0 ? "Deathtouch" : null });
       if (ev.defDied) setTimeout(() => this.releaseGhost(ev.targetUnitId, 420), impactDelay);
       if (ev.trample) this.hitTower(ev.trample.owner, ev.trample.c, ev.trample.r, ev.trample.amount, ev.trample.hpAfter, impactDelay + 350);
     }
@@ -887,7 +828,8 @@ export class HexScene3D {
     const ev = p.ev;
     if (!p.attackDone) this.onAttackDiceSettled(fxId);
     this.lunge(ev.targetUnitId, ev.targetHex, ev.attackerHex, false);
-    this.hitUnit(ev.attackerId, ev.attackerHex.c, ev.attackerHex.r, ev.counterDmg || 0, { delay: 160 });
+    this.hitUnit(ev.attackerId, ev.attackerHex.c, ev.attackerHex.r, ev.counterDmg || 0, { sfx: false, delay: 160 });
+    setTimeout(() => gameAudio.play((ev.counterDmg || 0) > 0 ? (ev.counterCrits ? "crit" : "hit") : "miss"), 160);
     if (ev.attDied) setTimeout(() => this.releaseGhost(ev.attackerId, 460), 160);
     this.completeAttack(fxId);
   }
@@ -920,9 +862,9 @@ export class HexScene3D {
 
     for (const a of this.animatedUnits) {
       if (a.type === "flyer") {
-        a.obj.position.y = 0.65 + Math.sin(t * 3.0 + a.phase) * 0.1;
-        a.wL.rotation.z = 0.3 + Math.sin(t * 6.5 + a.phase) * 0.25;
-        a.wR.rotation.z = -0.3 - Math.sin(t * 6.5 + a.phase) * 0.25;
+        a.obj.position.y = a.baseY + Math.sin(t * 3.0 + a.phase) * 0.08;
+        a.wL.rotation.z = a.wLz + Math.sin(t * 6.5 + a.phase) * 0.22;
+        a.wR.rotation.z = a.wRz - Math.sin(t * 6.5 + a.phase) * 0.22;
       } else if (a.type === "spin") {
         a.obj.rotation.y = t * 1.4 + a.phase;
       } else if (a.type === "pulse") {

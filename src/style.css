@@ -318,3 +318,19 @@ html, body, #app {
   #inspector { width: 170px; bottom: 178px; }
   #log-drawer { bottom: 178px; right: 6px; left: 6px; width: auto; max-height: 190px; }
 }
+
+/* Sound toggle */
+#btn-sound { min-width: 44px; white-space: nowrap; }
+#btn-sound.muted { opacity: 0.75; border-color: #64748b; }
+@media (max-width: 680px) {
+  #btn-sound { padding: 5px 7px; font-size: 12px; }
+  #btn-sound .snd-word { display: none; }
+}
+
+/* Narrow phones: the sound button made the toolbar wrap, dropping the phase button under the hint banner. Keep one row. */
+@media (max-width: 400px) {
+  #toolbar { gap: 3px; }
+  #toolbar .btn-ghost { padding: 5px 5px; }
+  #toolbar .btn-primary { padding: 6px 8px; }
+  #btn-sound { min-width: 34px; }
+}

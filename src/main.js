@@ -1141,6 +1141,50 @@ function clearDiceTimers(a) {
   a.timers = [];
 }
 
+function battleDeathNames(roll) {
+  const p = scene3d && roll.fxId != null ? scene3d.pendingAttacks.get(roll.fxId) : null;
+  const ev = p ? p.ev : null;
+  const names = [];
+  if (ev ? ev.defDied : (roll.targetKind === "unit" && roll.targetHpAfter <= 0)) names.push(roll.targetName);
+  else if (roll.targetKind === "tower" && roll.targetHpAfter <= 0) names.push(roll.targetName);
+  if (ev ? ev.attDied : (roll.counterRoll && roll.attackerHpAfter <= 0)) names.push(roll.attackerName);
+  return names;
+}
+
+function showBattleDestroyed(roll, deaths) {
+  const p = scene3d && roll.fxId != null ? scene3d.pendingAttacks.get(roll.fxId) : null;
+  const ev = p ? p.ev : (activeBattleEvent(roll));
+  if (scene3d && ev) scene3d.releaseBattleDeaths(ev);
+  $("battle-result").textContent = "☠ " + deaths.map(n => n + " was destroyed").join(" · ");
+  $("battle-pills").innerHTML = "";
+  if (deaths.includes(roll.targetName)) {
+    renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, 0, roll.targetMaxHp ?? 20, "☠ DESTROYED");
+  }
+  if (roll.counterRoll && deaths.includes(roll.attackerName) && roll.attackerHpAfter <= 0) {
+    const attBadge = roll.charged ? "CHARGE 2+" : (roll.isRanged ? "RANGED 4+" : "ATTACK");
+    renderBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, 0, roll.attackerMaxHp ?? 1, "☠ DESTROYED");
+  }
+}
+
+function activeBattleEvent(roll) {
+  return diceActive && diceActive.roll === roll ? diceActive.battleEv : null;
+}
+
+function drainBattlePlate(id, name, owner, power, hp, maxHp, badge) {
+  const el = $(id);
+  const old = el ? el.querySelector(".bp-bar") : null;
+  const from = old ? old.style.width : null;
+  renderBattlePlate(id, name, owner, power, hp, maxHp, badge);
+  const bar = el ? el.querySelector(".bp-bar") : null;
+  if (!bar || from == null) return;
+  const to = bar.style.width;
+  bar.style.transition = "none";
+  bar.style.width = from;
+  void bar.offsetWidth;
+  bar.style.transition = "width 0.55s ease-out 0.16s";
+  bar.style.width = to;
+}
+
 function playNextDice() {
   const tray = $("dice-tray");
   const bhud = $("battle-hud");
@@ -1154,6 +1198,10 @@ function playNextDice() {
   const roll = diceQueue.shift();
   const useBattleCam = !!(roll.fxId != null && scene3d && scene3d.enterBattleCamera(roll.fxId));
   const a = { roll, timers: [], settledAttack: false, settledCounter: false, battleCam: useBattleCam };
+  if (useBattleCam) {
+    const pending = scene3d.pendingAttacks.get(roll.fxId);
+    a.battleEv = pending ? pending.ev : null;
+  }
   diceActive = a;
   const who = roll.attackerOwner === 0 ? (engine.mode === "ai" ? "You" : "Player 1") : (engine.mode === "ai" ? "Vex" : "Player 2");
   const hasCounter = !!roll.counterRoll;
@@ -1171,47 +1219,96 @@ function playNextDice() {
     renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpBefore ?? 20, roll.targetMaxHp ?? 20, defBadge);
 
     $("battle-thresh").textContent = roll.attackerName + " → " + roll.targetName + " · " + thresholdWords(roll) + " · 6 = Crit (2 dmg)";
-    $("battle-result").textContent = "Rolling 3D dice…";
+    $("battle-result").textContent = roll.attackerName + " attacks " + roll.targetName;
     $("battle-pills").innerHTML = "";
     const skipBtn = $("btn-battle-skip");
     if (skipBtn) skipBtn.textContent = "Skip ⏭";
+    scene3d.clearBattleDice();
 
-    scene3d.rollBattleDice(roll.attRoll.dice, false, DICE_ROLL_MS);
-    gameAudio.play("diceRoll", { dur: DICE_ROLL_MS });
+    // Sequential beats: zoom, introduce, roll, read the dice, hit, destroyed (if any), return.
+    const T = hasCounter
+      ? { zoom: 650, intro: 400, roll: 850, result: 500, hit: 600, cRoll: 700, cResult: 450, cHit: 550, death: 750, back: 650 }
+      : { zoom: 750, intro: 600, roll: 1250, result: 800, hit: 1000, cRoll: 0, cResult: 0, cHit: 0, death: 850, back: 700 };
+    scene3d.battleCam.returnMs = T.back;
+    const deaths = battleDeathNames(roll);
 
-    a.timers.push(setTimeout(() => {
-      scene3d.skipBattleDice();
-      a.settledAttack = true;
-      $("battle-result").innerHTML = resultWords(roll.attRoll);
-      $("battle-pills").innerHTML = battlePillsHtml(roll.attRoll);
-      renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpAfter ?? 0, roll.targetMaxHp ?? 20, defBadge);
-      gameAudio.play("diceSettle");
-      if (roll.fxId != null && scene3d) scene3d.onAttackDiceSettled(roll.fxId);
-
-      if (hasCounter) {
-        a.timers.push(setTimeout(() => {
+    const beats = [
+      [T.zoom, () => { $("battle-result").textContent = roll.attackerName + " attacks " + roll.targetName; }],
+      [T.intro, () => {
+        $("battle-result").textContent = "Rolling 3D dice…";
+        scene3d.rollBattleDice(roll.attRoll.dice, false, T.roll);
+        gameAudio.play("diceRoll", { dur: T.roll });
+      }],
+      [T.roll, () => {
+        scene3d.skipBattleDice();
+        a.settledAttack = true;
+        $("battle-result").innerHTML = resultWords(roll.attRoll);
+        $("battle-pills").innerHTML = battlePillsHtml(roll.attRoll);
+        gameAudio.play("diceSettle");
+      }],
+      [T.result, () => {
+        $("battle-result").innerHTML = roll.attRoll.dmg > 0
+          ? escapeHtml(roll.attackerName) + " hits for <strong>" + roll.attRoll.dmg + " damage</strong>"
+          : escapeHtml(roll.attackerName) + " misses";
+        drainBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpAfter ?? 0, roll.targetMaxHp ?? 20, defBadge);
+        if (roll.fxId != null && scene3d) scene3d.onAttackDiceSettled(roll.fxId);
+      }],
+    ];
+    if (hasCounter) {
+      beats.push(
+        [T.hit, () => {
           $("battle-thresh").textContent = "Counter-strike: " + roll.targetName + " → " + roll.attackerName + " · Melee · Hits on 3+";
           $("battle-result").textContent = "Rolling counter-strike…";
           $("battle-pills").innerHTML = "";
-          scene3d.rollBattleDice(roll.counterRoll.dice, true, DICE_COUNTER_ROLL_MS);
-          gameAudio.play("diceRoll", { dur: DICE_COUNTER_ROLL_MS });
-          a.timers.push(setTimeout(() => {
-            scene3d.skipBattleDice();
-            a.settledCounter = true;
-            $("battle-result").innerHTML = "Counter: " + resultWords(roll.counterRoll);
-            $("battle-pills").innerHTML = battlePillsHtml(roll.counterRoll);
-            renderBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, roll.attackerHpAfter ?? 0, roll.attackerMaxHp ?? 1, attBadge);
-            gameAudio.play("diceSettle");
-            if (roll.fxId != null && scene3d) scene3d.onCounterDiceSettled(roll.fxId);
-            if (skipBtn) skipBtn.textContent = diceQueue.length > 0 ? "Next ⏭" : "Done ✓";
-            scheduleDiceEnd(a);
-          }, DICE_COUNTER_ROLL_MS));
-        }, 320));
-      } else {
-        if (skipBtn) skipBtn.textContent = diceQueue.length > 0 ? "Next ⏭" : "Done ✓";
-        scheduleDiceEnd(a);
-      }
-    }, DICE_ROLL_MS));
+          scene3d.rollBattleDice(roll.counterRoll.dice, true, T.cRoll);
+          gameAudio.play("diceRoll", { dur: T.cRoll });
+        }],
+        [T.cRoll, () => {
+          scene3d.skipBattleDice();
+          a.settledCounter = true;
+          $("battle-result").innerHTML = "Counter: " + resultWords(roll.counterRoll);
+          $("battle-pills").innerHTML = battlePillsHtml(roll.counterRoll);
+          gameAudio.play("diceSettle");
+        }],
+        [T.cResult, () => {
+          $("battle-result").innerHTML = roll.counterRoll.dmg > 0
+            ? escapeHtml(roll.targetName) + " strikes back for <strong>" + roll.counterRoll.dmg + " damage</strong>"
+            : escapeHtml(roll.targetName) + "'s counter-strike misses";
+          drainBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, roll.attackerHpAfter ?? 0, roll.attackerMaxHp ?? 1, attBadge);
+          if (roll.fxId != null && scene3d) scene3d.onCounterDiceSettled(roll.fxId);
+        }]
+      );
+    }
+    const lastHit = hasCounter ? T.cHit : T.hit;
+    const finish = () => {
+      a.finalResult = true;
+      if (skipBtn) skipBtn.textContent = diceQueue.length > 0 ? "Next ⏭" : "Done ✓";
+    };
+    if (deaths.length) {
+      beats.push([lastHit, () => {
+        showBattleDestroyed(roll, deaths);
+        finish();
+      }]);
+      beats.push([T.death, () => endDice(a, false)]);
+    } else {
+      // No death follows: the hit is the final beat, so a tap during it continues.
+      const last = beats[beats.length - 1];
+      const hit = last[1];
+      last[1] = () => { hit(); finish(); };
+      beats.push([lastHit, () => endDice(a, false)]);
+    }
+
+    let bi = 0;
+    const runBeat = () => {
+      if (diceActive !== a || bi >= beats.length) return;
+      const [ms, fn] = beats[bi++];
+      a.timers.push(setTimeout(() => {
+        if (diceActive !== a) return;
+        fn();
+        if (diceActive === a) runBeat();
+      }, ms));
+    };
+    runBeat();
     return;
   }
 
@@ -1288,6 +1385,7 @@ function endDice(a, hideNow) {
   clearDiceTimers(a);
   const roll = a.roll;
   if (roll.fxId != null && scene3d) scene3d.finishAttackFx(roll.fxId);
+  if (a.battleCam && scene3d && a.battleEv) scene3d.releaseBattleDeaths(a.battleEv);
   diceActive = null;
   if (hideNow || diceQueue.length === 0) {
     $("dice-tray").classList.add("hidden");
@@ -1316,8 +1414,8 @@ function dismissDiceTray() {
     if (scene3d) scene3d.exitBattleCamera(false);
     return;
   }
-  // First tap while dice are still rolling skips straight to the settled result.
-  if (!a.settledAttack || (a.roll.counterRoll && !a.settledCounter)) {
+  // First tap while the fight is still playing skips straight to the settled result.
+  if (a.battleCam ? !a.finalResult : (!a.settledAttack || (a.roll.counterRoll && !a.settledCounter))) {
     skipDiceToResult(a);
     return;
   }
@@ -1331,7 +1429,17 @@ function skipDiceToResult(a) {
   if (roll.counterRoll) a.settledCounter = true;
 
   if (a.battleCam) {
-    if (scene3d) scene3d.skipBattleDice();
+    a.finalResult = true;
+    if (scene3d) {
+      const ct = scene3d.battleCam.camTween;
+      if (ct) {
+        ct.update(1);
+        scene3d.battleCam.camTween = null;
+        if (ct.done) ct.done();
+      }
+      if (!scene3d.battleDice.length) scene3d.rollBattleDice(roll.attRoll.dice, false, DICE_ROLL_MS);
+      scene3d.skipBattleDice();
+    }
     const attBadge = roll.charged ? "CHARGE 2+" : (roll.isRanged ? "RANGED 4+" : "ATTACK");
     const defBadge = roll.blocked ? "🛡 BLOCKED" : (roll.targetKind === "tower" ? "TOWER" : "DEFENDER");
     renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpAfter ?? 0, roll.targetMaxHp ?? 20, defBadge);
@@ -1362,12 +1470,24 @@ function skipDiceToResult(a) {
     }
   }
   if (roll.fxId != null && scene3d) scene3d.finishAttackFx(roll.fxId);
+  if (a.battleCam && scene3d && a.battleEv) {
+    scene3d.releaseBattleDeaths(a.battleEv);
+    const deaths = [];
+    if (a.battleEv.defDied || (roll.targetKind === "tower" && roll.targetHpAfter <= 0)) deaths.push(roll.targetName);
+    if (a.battleEv.attDied) deaths.push(roll.attackerName);
+    if (deaths.length) {
+      $("battle-result").innerHTML += " · ☠ " + deaths.map(n => escapeHtml(n) + " was destroyed").join(" · ");
+    }
+  }
   gameAudio.play("diceSettle");
   scheduleDiceEnd(a);
 }
 
 function resetDiceTray() {
-  if (diceActive) clearDiceTimers(diceActive);
+  if (diceActive) {
+    clearDiceTimers(diceActive);
+    if (diceActive.battleCam && scene3d && diceActive.battleEv) scene3d.releaseBattleDeaths(diceActive.battleEv);
+  }
   diceActive = null;
   diceQueue = [];
   $("dice-tray").classList.add("hidden");

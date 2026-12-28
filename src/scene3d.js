@@ -1058,7 +1058,8 @@ export class HexScene3D {
         const hasCounter = ev.counterDmg != null;
         this.pendingAttacks.set(ev.fxId, { ev, attackDone: false, counterDone: !hasCounter });
         // Safety: if the dice UI never reports back, play the impact anyway.
-        setTimeout(() => this.finishAttackFx(ev.fxId), 7000);
+        // Longer staged fights can queue several fights; only recover if the UI never reports back.
+        setTimeout(() => this.finishAttackFx(ev.fxId), 120000);
       }
     }
     for (const [id, g] of this.ghosts.entries()) {
@@ -1086,7 +1087,7 @@ export class HexScene3D {
       this.hitTower(ev.targetOwner, ev.targetHex.c, ev.targetHex.r, ev.dmg, ev.hpAfter, impactDelay, ev.crits ? "crit" : "towerHit");
     } else {
       this.hitUnit(ev.targetUnitId, ev.targetHex.c, ev.targetHex.r, ev.dmg, { sfx: false, delay: impactDelay, label: ev.lethal && ev.dmg > 0 ? "Deathtouch" : null });
-      if (ev.defDied) setTimeout(() => this.releaseGhost(ev.targetUnitId, 420), impactDelay);
+      if (ev.defDied && !p.deferDeaths) setTimeout(() => this.releaseGhost(ev.targetUnitId, 420), impactDelay);
       if (ev.trample) this.hitTower(ev.trample.owner, ev.trample.c, ev.trample.r, ev.trample.amount, ev.trample.hpAfter, impactDelay + 350);
     }
     if (p.counterDone) this.completeAttack(fxId);
@@ -1102,7 +1103,7 @@ export class HexScene3D {
     this.lunge(ev.targetUnitId, ev.targetHex, ev.attackerHex, false);
     this.hitUnit(ev.attackerId, ev.attackerHex.c, ev.attackerHex.r, ev.counterDmg || 0, { sfx: false, delay: 160 });
     setTimeout(() => gameAudio.play((ev.counterDmg || 0) > 0 ? (ev.counterCrits ? "crit" : "hit") : "miss"), 160);
-    if (ev.attDied) setTimeout(() => this.releaseGhost(ev.attackerId, 460), 160);
+    if (ev.attDied && !p.deferDeaths) setTimeout(() => this.releaseGhost(ev.attackerId, 460), 160);
     this.completeAttack(fxId);
   }
 
@@ -1118,6 +1119,46 @@ export class HexScene3D {
     const p = this.pendingAttacks.get(fxId);
     if (!p || !p.attackDone || !p.counterDone) return;
     this.pendingAttacks.delete(fxId);
+  }
+
+  releaseBattleDeaths(ev) {
+    if (!ev) return;
+    if (ev.defDied && ev.targetUnitId != null) {
+      const g = this.ghosts.get(ev.targetUnitId);
+      if (g && !g.scheduled && !g.fading) this.releaseGhost(ev.targetUnitId, 0);
+    }
+    if (ev.attDied) {
+      const g = this.ghosts.get(ev.attackerId);
+      if (g && !g.scheduled && !g.fading) this.releaseGhost(ev.attackerId, 0);
+    }
+  }
+
+  // Figures are modeled facing +Z; their inner model holds the board orientation.
+  applyBattleFacing() {
+    const f = this.battleCam && this.battleCam.facing;
+    if (!f) return;
+    const saved = this.battleCam.facingSaved || (this.battleCam.facingSaved = new Map());
+    for (const [id, angle] of f) {
+      const grp = this.viewGroup(id);
+      if (!grp) continue;
+      const model = grp.children.find(c => c.userData && c.userData.figure);
+      if (!model) continue;
+      if (!saved.has(model)) saved.set(model, { y: model.rotation.y, z: model.rotation.z });
+      model.rotation.y = angle - grp.rotation.y;
+      model.rotation.z = 0;
+    }
+  }
+
+  restoreBattleFacing() {
+    const saved = this.battleCam.facingSaved;
+    if (saved) {
+      for (const [model, r] of saved) {
+        model.rotation.y = r.y;
+        model.rotation.z = r.z;
+      }
+      saved.clear();
+    }
+    this.battleCam.facing = null;
   }
 
   // ---------- Pokemon-style Combat Camera & 3D Tumbling Dice ----------
@@ -1150,12 +1191,15 @@ export class HexScene3D {
     const p = this.pendingAttacks.get(fxId);
     if (!p || !p.ev || !p.ev.attackerHex || !p.ev.targetHex) return false;
     const ev = p.ev;
+    p.deferDeaths = true;
+    this.restoreBattleFacing();
     if (!this.battleCam.active) {
-      this.battleCam.saved = {
+      this.battleCam.saved = this.battleCam.returning || {
         pos: this.camera.position.clone(),
         target: this.controls.target.clone(),
         fov: this.camera.fov,
       };
+      this.battleCam.returning = null;
     }
     this.battleCam.active = true;
     this.controls.enabled = false;
@@ -1170,13 +1214,12 @@ export class HexScene3D {
     if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
     dir.normalize();
 
-    // Rotate attacker and defender meshes to face each other
-    const attGrp = this.viewGroup(ev.attackerId);
-    if (attGrp) attGrp.rotation.y = Math.atan2(dir.x, dir.z);
+    // Rotate attacker and defender figures to face each other
+    this.battleCam.facing = [[ev.attackerId, Math.atan2(dir.x, dir.z)]];
     if (ev.targetKind !== "tower" && ev.targetUnitId != null) {
-      const defGrp = this.viewGroup(ev.targetUnitId);
-      if (defGrp) defGrp.rotation.y = Math.atan2(-dir.x, -dir.z);
+      this.battleCam.facing.push([ev.targetUnitId, Math.atan2(-dir.x, -dir.z)]);
     }
+    this.applyBattleFacing();
 
     // Side-on perpendicular vector; pick the side closer to the current camera so it feels natural
     const s1 = new THREE.Vector3(-dir.z, 0, dir.x);
@@ -1198,23 +1241,35 @@ export class HexScene3D {
     this.battleCam.camSide = side.clone();
     this.battleCam.fightDir = dir.clone();
 
-    this.tweenCameraTo(camPos, lookTarget, fov, 340);
+    this.tweenCameraTo(camPos, lookTarget, fov, ev.counterDmg != null ? 650 : 750);
     return true;
   }
 
   exitBattleCamera(immediate = false) {
     this.clearBattleDice();
-    if (!this.battleCam.active) return;
+    if (!this.battleCam.active) {
+      if (immediate && this.battleCam.returning) {
+        this.battleCam.returning = null;
+        this.battleCam.camTween = null;
+        this.controls.enabled = true;
+        this.resetCamera();
+      }
+      return;
+    }
+    this.restoreBattleFacing();
     this.battleCam.active = false;
     const saved = this.battleCam.saved;
     this.battleCam.saved = null;
     if (immediate || !saved) {
       this.battleCam.camTween = null;
+      this.battleCam.returning = null;
       this.controls.enabled = true;
       this.resetCamera();
       return;
     }
-    this.tweenCameraTo(saved.pos, saved.target, saved.fov, 360, () => {
+    this.battleCam.returning = saved;
+    this.tweenCameraTo(saved.pos, saved.target, saved.fov, this.battleCam.returnMs || 700, () => {
+      this.battleCam.returning = null;
       this.controls.enabled = true;
       this.controls.update();
     });
@@ -1279,8 +1334,8 @@ export class HexScene3D {
       this.battleDiceGroup.add(mesh, halo);
       this.battleDice.push({
         mesh, halo, haloMat, d, startPos, landPos, targetQuat,
-        t0: now + i * 45,
-        dur: Math.max(480, durMs - i * 30),
+        t0: now + i * 40,
+        dur: Math.max(480, durMs - i * 40),
         spin: new THREE.Vector3(
           (Math.random() > 0.5 ? 1 : -1) * (10 + Math.random() * 6),
           (Math.random() > 0.5 ? 1 : -1) * (8 + Math.random() * 5),
@@ -1416,6 +1471,7 @@ export class HexScene3D {
     }
 
     const nowMs = performance.now();
+    if (this.battleCam.active) this.applyBattleFacing();
     if (this.battleCam.camTween) {
       const ct = this.battleCam.camTween;
       const k = Math.min(1, (nowMs - ct.t0) / ct.dur);

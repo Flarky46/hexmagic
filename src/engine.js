@@ -87,7 +87,7 @@ export class HexMagicEngine {
     this.lastCombatRolls = [];
     this.combatRollSeq = 0;
 
-    this.addLog(`Match started vs ${this.players[1].name}! Destroy the enemy Tower (20 HP).`);
+    this.addLog(`Match started vs ${this.players[1].name}! Destroy the enemy Citadel (20 HP).`);
     this.startTurn(true);
   }
 
@@ -187,8 +187,19 @@ export class HexMagicEngine {
 
   getReachableHexes(unit) {
     if (!unit || !unit.isCombatant || unit.sick || unit.tapped || unit.pacified || unit.moveLeft <= 0) return [];
-    const flying = unit.keywords.includes("flying");
-    const menace = unit.keywords.includes("menace");
+    const flying = unit.keywords.includes("soar");
+    if (unit.keywords.includes("blink")) {
+      const blinkOut = [];
+      for (let c = 0; c < COLS; c++) {
+        for (let r = 0; r < ROWS; r++) {
+          if (!inBoard(c, r) || this.isOccupied(c, r)) continue;
+          const d = hexDist(unit, { c, r });
+          if (d >= 1 && d <= unit.moveLeft) blinkOut.push({ c, r, dist: d });
+        }
+      }
+      return blinkOut;
+    }
+    const menace = unit.keywords.includes("intimidate");
     const out = [];
     const visited = new Map();
     const key = (c, r) => `${c},${r}`;
@@ -235,24 +246,24 @@ export class HexMagicEngine {
       targets.push({ kind: "tower", c: opp.tower.c, r: opp.tower.r, owner: 1 - owner });
     }
     // Enemy Units
-    const attFlying = unit.keywords.includes("flying");
+    const attFlying = unit.keywords.includes("soar");
     for (const e of this.units) {
       if (e.owner === owner || !e.isCombatant) continue;
       const d = hexDist(unit, e);
       if (d > unit.range) continue;
       const garrisonEngage = hexDist(e, this.players[owner].tower) === 1;
-      if (e.keywords.includes("flying") && !attFlying && unit.range === 1 && !unit.keywords.includes("reach") && !garrisonEngage) continue;
+      if (e.keywords.includes("soar") && !attFlying && unit.range === 1 && !unit.keywords.includes("snare") && !garrisonEngage) continue;
       targets.push({ kind: "unit", c: e.c, r: e.r, unitId: e.id });
     }
     return targets;
   }
 
   getUnitPower(u) {
-    return u.power + (u.tempBonus || 0) + (u.card.type === "creature" ? this.players[u.owner].anthems : 0);
+    return u.power + (u.tempBonus || 0) + (u.card.type === "champion" ? this.players[u.owner].anthems : 0);
   }
 
   getUnitToughness(u) {
-    return u.toughness + (u.tempBonus || 0) + (u.card.type === "creature" ? this.players[u.owner].anthems : 0);
+    return u.toughness + (u.tempBonusT ?? u.tempBonus ?? 0) + (u.card.type === "champion" ? this.players[u.owner].anthems : 0);
   }
 
   getPlayableInstants(playerIdx) {
@@ -261,7 +272,7 @@ export class HexMagicEngine {
     const out = [];
     for (let i = 0; i < p.hand.length; i++) {
       const c = p.hand[i];
-      if (c.type !== "instant" || c.cmc > p.mana) continue;
+      if (c.type !== "surge" || c.cmc > p.mana) continue;
       const tgts = this.getValidSpellTargets(playerIdx, c);
       if (tgts.length > 0) out.push({ idx: i, card: c, targets: tgts });
     }
@@ -283,7 +294,7 @@ export class HexMagicEngine {
         u.movedDist = 0;
         u.attacked = false;
       }
-      u.tempBonus = 0;
+      u.tempBonus = 0; u.tempBonusT = 0;
     }
 
     // Draw (P1 skips T1)
@@ -301,34 +312,35 @@ export class HexMagicEngine {
     for (const ley of LEYLINES) {
       if (this.units.some(u => u.owner === this.activePlayer && u.isCombatant && u.c === ley.c && u.r === ley.r)) leyMana++;
     }
-    p.mana = p.lands + p.manaRocks + leyMana;
-    if (leyMana > 0) this.addLog(`${p.name} gained +${leyMana} Leyline mana!`);
+    const weaverSpark = this.units.filter(u => u.owner === this.activePlayer && u.isCombatant && !u.pacified && u.keywords.includes("sparkweaver")).length;
+    p.mana = p.lands + p.manaRocks + leyMana + weaverSpark;
+    if (leyMana > 0) this.addLog(`${p.name} gained +${leyMana} Wellspring Spark!`);
   }
 
   playLand(playerIdx, handIdx) {
     if (this.winner !== null) return { ok: false, reason: "Game over" };
-    if (playerIdx !== this.activePlayer || (this.phase !== "MAIN1" && this.phase !== "MAIN2")) return { ok: false, reason: "Lands can only be played in your Main Phase." };
-    if (this.stack.length > 0) return { ok: false, reason: "Resolve the Stack first." };
+    if (playerIdx !== this.activePlayer || (this.phase !== "MAIN1" && this.phase !== "MAIN2")) return { ok: false, reason: "Conduits can only be played in your Main Phase." };
+    if (this.stack.length > 0) return { ok: false, reason: "Resolve The Weave first." };
     const p = this.players[playerIdx];
-    if (p.landPlayedThisTurn) return { ok: false, reason: "Already played a land this turn." };
+    if (p.landPlayedThisTurn) return { ok: false, reason: "Already played a Conduit this turn." };
     const card = p.hand[handIdx];
-    if (!card || card.type !== "land") return { ok: false, reason: "Not a land." };
+    if (!card || card.type !== "conduit") return { ok: false, reason: "Not a Conduit." };
 
     p.hand.splice(handIdx, 1);
     p.lands++;
     p.mana++;
     p.landPlayedThisTurn = true;
-    this.addLog(`${p.name} played ${card.name} (${p.lands} lands).`);
+    this.addLog(`${p.name} played ${card.name} (${p.lands} Conduits).`);
     return { ok: true };
   }
 
   tapManaDork(unitId) {
     const u = this.units.find(x => x.id === unitId);
-    if (!u || u.owner !== this.activePlayer || u.sick || u.tapped || u.pacified || !u.keywords.includes("mana_dork")) return { ok: false };
+    if (!u || u.owner !== this.activePlayer || u.sick || u.tapped || u.pacified || !u.keywords.includes("sparkweaver")) return { ok: false };
     u.tapped = true;
     u.moveLeft = 0;
     this.players[u.owner].mana += 1;
-    this.addLog(`${this.players[u.owner].name} tapped ${u.card.name} for +1 mana.`);
+    this.addLog(`${this.players[u.owner].name} channeled ${u.card.name} for +1 Spark.`);
     return { ok: true };
   }
 
@@ -336,26 +348,26 @@ export class HexMagicEngine {
     if (!u.isCombatant) return false;
     if (!this.inArcaneRelay(casterIdx, u)) return false;
     if (u.keywords.includes("shroud")) return false;
-    if (u.owner !== casterIdx && u.keywords.includes("hexproof")) return false;
+    if (u.owner !== casterIdx && u.keywords.includes("aegis")) return false;
     return true;
   }
 
   getValidSpellTargets(playerIdx, card) {
-    if (!card || card.type === "land") return [];
+    if (!card || card.type === "conduit") return [];
     if (card.effect === "counter") {
       return this.stack.length > 0 ? [{ kind: "stack" }] : [];
     }
-    if (card.type === "creature" || card.type === "planeswalker" || card.type === "artifact" || (card.type === "enchantment" && card.effect === "anthem")) {
+    if (card.type === "champion" || card.type === "pillar") {
       return this.getDeploymentHexes(playerIdx).map(h => ({ kind: "hex", c: h.c, r: h.r }));
     }
     if (card.effect === "draw") return [{ kind: "self", c: this.players[playerIdx].tower.c, r: this.players[playerIdx].tower.r }];
     if (card.effect === "pump" || card.effect === "aura_pump") {
       return this.units.filter(u => u.owner === playerIdx && this.canTargetUnit(playerIdx, u)).map(u => ({ kind: "unit", c: u.c, r: u.r, unitId: u.id }));
     }
-    if (card.effect === "exile_creature" || card.effect === "destroy_creature" || card.effect === "pacify") {
+    if (card.effect === "exile_creature" || card.effect === "destroy_creature" || card.effect === "pacify" || card.effect === "burn_shove") {
       return this.units.filter(u => u.owner !== playerIdx && this.canTargetUnit(playerIdx, u)).map(u => ({ kind: "unit", c: u.c, r: u.r, unitId: u.id }));
     }
-    if (card.effect === "burn") {
+    if (card.effect === "burn" || card.effect === "drain") {
       const out = [];
       const opp = this.players[1 - playerIdx];
       if (this.inArcaneRelay(playerIdx, opp.tower)) out.push({ kind: "tower", c: opp.tower.c, r: opp.tower.r, owner: 1 - playerIdx });
@@ -364,7 +376,7 @@ export class HexMagicEngine {
       }
       return out;
     }
-    if (card.effect === "aoe_wrath") {
+    if (card.effect === "aoe_wrath" || card.effect === "aoe_burn") {
       const out = [];
       for (let c = 0; c < COLS; c++) {
         for (let r = 0; r < ROWS; r++) {
@@ -381,17 +393,17 @@ export class HexMagicEngine {
     if (this.winner !== null) return { ok: false, reason: "Game over" };
     const p = this.players[playerIdx];
     const card = p.hand[handIdx];
-    if (!card || card.type === "land") return { ok: false, reason: "Invalid spell" };
+    if (!card || card.type === "conduit") return { ok: false, reason: "Invalid spell" };
 
-    const isInstant = card.type === "instant" || (card.keywords || []).includes("flash");
+    const isInstant = card.type === "surge" || (card.keywords || []).includes("flash");
     if (!isInstant) {
-      if (playerIdx !== this.activePlayer) return { ok: false, reason: "Only Instants can be cast on opponent's turn." };
-      if (this.phase !== "MAIN1" && this.phase !== "MAIN2") return { ok: false, reason: "Cast non-Instants in Main Phase." };
-      if (this.stack.length > 0) return { ok: false, reason: "Stack must be empty for non-Instants." };
+      if (playerIdx !== this.activePlayer) return { ok: false, reason: "Only Surges can be cast on the opponent's turn." };
+      if (this.phase !== "MAIN1" && this.phase !== "MAIN2") return { ok: false, reason: "Cast non-Surges in your Main Phase." };
+      if (this.stack.length > 0) return { ok: false, reason: "The Weave must be empty for non-Surges." };
     }
-    if (p.mana < card.cmc) return { ok: false, reason: `Need ${card.cmc} mana (have ${p.mana}).` };
+    if (p.mana < card.cmc) return { ok: false, reason: `Need ${card.cmc} Spark (have ${p.mana}).` };
 
-    if (card.effect === "counter" && this.stack.length === 0) return { ok: false, reason: "No spell on the Stack to counter!" };
+    if (card.effect === "counter" && this.stack.length === 0) return { ok: false, reason: "No spell on The Weave to counter!" };
 
     p.hand.splice(handIdx, 1);
     p.mana -= card.cmc;
@@ -404,7 +416,7 @@ export class HexMagicEngine {
     };
     this.stack.push(item);
     this.priorityPlayer = 1 - playerIdx;
-    this.addLog(`${p.name} cast ${card.name} → on the Stack!`);
+    this.addLog(`${p.name} cast ${card.name} → onto The Weave!`);
     return { ok: true, item };
   }
 
@@ -423,7 +435,7 @@ export class HexMagicEngine {
         this.lastVfx.push({ type: "burst", hex: countered.target, color: 0x38bdf8 });
       }
       me.graveyard.push(card);
-    } else if (card.type === "creature" || card.type === "planeswalker") {
+    } else if (card.type === "champion") {
       const hex = target && !this.isOccupied(target.c, target.r) ? target : this.getDeploymentHexes(caster)[0];
       if (hex) {
         const unit = {
@@ -436,13 +448,13 @@ export class HexMagicEngine {
           toughness: card.toughness ?? (card.loyalty || 1),
           damage: 0,
           tempBonus: 0,
-          sick: !(card.keywords || []).includes("haste"),
+          sick: !(card.keywords || []).includes("swift"),
           tapped: false,
           pacified: false,
           isCombatant: true,
           range: Math.min(card.range || 1, 2),
           move: card.move ?? (card.type === "planeswalker" ? 1 : 2),
-          moveLeft: (card.keywords || []).includes("haste") ? (card.move ?? 2) : 0,
+          moveLeft: (card.keywords || []).includes("swift") ? (card.move ?? 2) : 0,
           movedDist: 0,
           attacked: false,
           keywords: [...(card.keywords || [])],
@@ -450,12 +462,12 @@ export class HexMagicEngine {
         this.units.push(unit);
         this.addLog(`${card.name} deployed at (${hex.c + 1},${hex.r + 1}).`);
         this.lastVfx.push({ type: "burst", hex, color: caster === 0 ? 0x60a5fa : 0xf87171 });
-        if (unit.keywords.includes("cantrip") && me.deck.length) {
+        if (unit.keywords.includes("insight") && me.deck.length) {
           me.hand.push(me.deck.pop());
           this.addLog(`${me.name} drew a card from ${card.name}.`);
         }
       }
-    } else if (card.type === "artifact" || (card.type === "enchantment" && card.effect === "anthem")) {
+    } else if (card.type === "pillar") {
       const hex = target && !this.isOccupied(target.c, target.r) ? target : this.getDeploymentHexes(caster)[0];
       if (card.effect === "anthem") me.anthems++;
       if (card.effect === "mana_rock") { me.manaRocks += (card.manaAmt || 1); me.mana += (card.manaAmt || 1); }
@@ -466,10 +478,11 @@ export class HexMagicEngine {
           pacified: false, isCombatant: false, range: 0, move: 0, moveLeft: 0, movedDist: 0, keywords: []
         });
       }
-      this.addLog(`${card.name} resolved as a 3D ${card.type === "artifact" ? "Relic" : "Shrine"}!`);
+      this.addLog(`${card.name} erected as a Pillar!`);
     } else if (card.effect === "draw") {
-      for (let i = 0; i < (card.count || 1); i++) if (me.deck.length) me.hand.push(me.deck.pop());
-      this.addLog(`${me.name} resolved ${card.name} (drew ${card.count || 1}).`);
+      const nDraw = card.drawCount || card.countDraw || 1;
+      for (let i = 0; i < nDraw; i++) if (me.deck.length) me.hand.push(me.deck.pop());
+      this.addLog(`${me.name} resolved ${card.name} (drew ${nDraw}).`);
       me.graveyard.push(card);
     } else if (card.effect === "pump") {
       const u = this.units.find(x => x.id === target?.unitId);
@@ -483,8 +496,9 @@ export class HexMagicEngine {
       const u = this.units.find(x => x.id === target?.unitId);
       if (u) {
         u.power += (card.bonusP || 2);
+        if (card.bonusT) u.toughness += card.bonusT;
         for (const kw of (card.grants || [])) if (!u.keywords.includes(kw)) u.keywords.push(kw);
-        this.addLog(`${card.name} enchanted ${u.card.name} (+${card.bonusP || 2}/+0)!`);
+        this.addLog(`${card.name} empowered ${u.card.name} (+${card.bonusP || 2}/+${card.bonusT || 0})!`);
         this.lastVfx.push({ type: "burst", hex: u, color: 0xfacc15 });
       }
     } else if (card.effect === "pacify") {
@@ -509,14 +523,54 @@ export class HexMagicEngine {
         this.lastVfx.push({ type: "burst", hex: u, color: 0xfbbf24 });
       }
       me.graveyard.push(card);
-    } else if (card.effect === "burn") {
+    } else if (card.effect === "burn_shove") {
+      const u = this.units.find(x => x.id === target?.unitId);
+      if (u) {
+        const dmg = card.dmg || 2;
+        u.damage += dmg;
+        this.lastVfx.push({ type: "burst", hex: u, color: 0x38bdf8 });
+        const killed = u.damage >= this.getUnitToughness(u);
+        this.pushFx({ type: "damage", kind: "unit", unitId: u.id, c: u.c, r: u.r, amount: dmg, source: "spell", spell: card.name, killed });
+        if (killed) {
+          this.units = this.units.filter(x => x.id !== u.id);
+          this.pushFx({ type: "death", unitId: u.id, c: u.c, r: u.r, source: "spell" });
+          this.players[u.owner].graveyard.push(u.card);
+          this.addLog(`${card.name} dealt ${dmg} to ${u.card.name} (felled)!`);
+        } else {
+          this.addLog(`${card.name} dealt ${dmg} to ${u.card.name}.`);
+          this.shoveUnitAway(u, me.tower);
+        }
+      }
+      me.graveyard.push(card);
+    } else if (card.effect === "aoe_burn") {
+      const center = (target && inBoard(target.c, target.r)) ? target : CENTER_HEX;
+      const radius = card.radius || 2;
+      const dmg = card.dmg || 3;
+      const victims = this.units.filter(u => u.isCombatant && u.owner !== caster && hexDist(u, center) <= radius);
+      let felled = 0;
+      for (const v of victims) {
+        v.damage += dmg;
+        const dead = v.damage >= this.getUnitToughness(v);
+        this.pushFx({ type: "damage", kind: "unit", unitId: v.id, c: v.c, r: v.r, amount: dmg, source: "spell", spell: card.name, killed: dead });
+        if (dead) {
+          felled++;
+          this.units = this.units.filter(x => x.id !== v.id);
+          this.players[v.owner].graveyard.push(v.card);
+          this.pushFx({ type: "death", unitId: v.id, c: v.c, r: v.r, source: "spell" });
+        }
+      }
+      this.addLog(`${card.name} scorched radius ${radius} at (${center.c + 1},${center.r + 1}) — ${felled} Champions felled!`);
+      this.lastVfx.push({ type: "burst", hex: center, color: 0xf97316 });
+      me.graveyard.push(card);
+    } else if (card.effect === "burn" || card.effect === "drain") {
       const dmg = card.dmg || 3;
       if (target?.kind === "tower") {
         const tgtPlayer = this.players[target.owner];
         tgtPlayer.hp -= dmg;
         this.pushFx({ type: "damage", kind: "tower", owner: tgtPlayer.id, c: tgtPlayer.tower.c, r: tgtPlayer.tower.r, amount: dmg, hpAfter: tgtPlayer.hp, source: "spell", spell: card.name });
-        this.addLog(`${card.name} dealt ${dmg} damage to ${tgtPlayer.name}'s Tower (${Math.max(0, tgtPlayer.hp)} HP)!`);
+        this.addLog(`${card.name} dealt ${dmg} damage to ${tgtPlayer.name}'s Citadel (${Math.max(0, tgtPlayer.hp)} HP)!`);
         this.lastVfx.push({ type: "burst", hex: tgtPlayer.tower, color: 0xf97316 });
+        if (card.effect === "drain") me.hp = Math.min(20, me.hp + (card.heal || dmg));
         if (tgtPlayer.hp <= 0) this.winner = 1 - tgtPlayer.id;
       } else {
         const u = this.units.find(x => x.id === target?.unitId);
@@ -533,6 +587,7 @@ export class HexMagicEngine {
           } else {
             this.addLog(`${card.name} dealt ${dmg} to ${u.card.name}.`);
           }
+          if (card.effect === "drain") me.hp = Math.min(20, me.hp + (card.heal || dmg));
         }
       }
       me.graveyard.push(card);
@@ -545,13 +600,30 @@ export class HexMagicEngine {
         this.players[k.owner].graveyard.push(k.card);
         this.pushFx({ type: "death", unitId: k.id, c: k.c, r: k.r, source: "spell" });
       }
-      this.addLog(`${card.name} blasted radius ${radius} at (${center.c + 1},${center.r + 1}) — ${killed.length} units destroyed!`);
+      this.addLog(`${card.name} blasted radius ${radius} at (${center.c + 1},${center.r + 1}) — ${killed.length} Champions felled!`);
       this.lastVfx.push({ type: "burst", hex: center, color: 0xffffff });
       me.graveyard.push(card);
     }
 
     if (this.stack.length === 0) this.priorityPlayer = this.activePlayer;
     return { ok: true, resolved: item };
+  }
+
+
+  shoveUnitAway(u, fromHex) {
+    if (!u || !fromHex) return false;
+    const curDist = hexDist(u, fromHex);
+    const cands = hexNeighbors(u.c, u.r)
+      .filter(n => !this.isOccupied(n.c, n.r) && hexDist(n, fromHex) > curDist)
+      .sort((a, b) => hexDist(b, fromHex) - hexDist(a, fromHex));
+    if (cands.length === 0) return false;
+    const dest = cands[0];
+    const prev = { c: u.c, r: u.r };
+    u.c = dest.c;
+    u.r = dest.r;
+    this.pushFx({ type: "move", unitId: u.id, from: prev, to: dest });
+    this.addLog(`${u.card.name} was shoved to (${dest.c + 1},${dest.r + 1})!`);
+    return true;
   }
 
   moveUnit(unitId, destC, destR) {
@@ -569,9 +641,9 @@ export class HexMagicEngine {
     u.movedDist += reach.dist;
     this.pushFx({ type: "move", unitId: u.id, from: fromHex, to: { c: destC, r: destR } });
     // ZOC stop (Menace requires 2+ adjacent enemies; Flying ignores ZOC)
-    if (!u.keywords.includes("flying")) {
+    if (!u.keywords.includes("soar")) {
       const adj = this.adjacentEnemyCount(u.owner, u.c, u.r);
-      const stopped = u.keywords.includes("menace") ? adj >= 2 : adj >= 1;
+      const stopped = u.keywords.includes("intimidate") ? adj >= 2 : adj >= 1;
       if (stopped) u.moveLeft = 0;
     }
     this.addLog(`${u.card.name} moved to (${destC + 1},${destR + 1})${u.movedDist >= 2 ? " [CHARGED!]" : ""}.`);
@@ -607,7 +679,7 @@ export class HexMagicEngine {
   targetLabel(target) {
     if (target.kind === "tower") {
       const opp = this.players[target.owner];
-      return opp.name === "You" ? "Your Tower" : `${opp.name}'s Tower`;
+      return opp.name === "You" ? "Your Citadel" : `${opp.name}'s Citadel`;
     }
     const u = this.units.find(x => x.id === target.unitId);
     return u ? u.card.name : "a fallen unit";
@@ -649,8 +721,8 @@ export class HexMagicEngine {
     const d = hexDist(blocker, att);
     const rangedBlock = blocker.range > 1;
     if (!(d === 1 || (d === 2 && rangedBlock))) return false;
-    if (att.keywords.includes("flying")) {
-      const canCatchFlyers = blocker.keywords.includes("flying") || blocker.keywords.includes("reach");
+    if (att.keywords.includes("soar")) {
+      const canCatchFlyers = blocker.keywords.includes("soar") || blocker.keywords.includes("snare");
       // Tower Garrison: ground defenders adjacent to their own Tower can intercept Flyers attacking that Tower.
       const garrison = decl.target.kind === "tower" && hexDist(blocker, this.players[defender].tower) === 1;
       if (!canCatchFlyers && !garrison) return false;
@@ -734,11 +806,11 @@ export class HexMagicEngine {
         const attPow = this.getUnitPower(att);
         const expDmg = attPow * (7 - hitOn) / 6 + attPow / 6; // hits + crits
         const bTough = this.getUnitToughness(b) - b.damage;
-        const bDies = att.keywords.includes("deathtouch") ? expDmg > 0.3 : expDmg >= bTough;
+        const bDies = att.keywords.includes("bane") ? expDmg > 0.3 : expDmg >= bTough;
         const bVal = (this.getUnitPower(b) + this.getUnitToughness(b)) / 2 + 0.5;
         const garrison = hexDist(att, this.players[defender].tower) === 1;
         const bCounters = bd === 1 && this.getUnitPower(b) > 0 &&
-          (!att.keywords.includes("flying") || b.keywords.includes("flying") || b.keywords.includes("reach") || b.range > 1 || garrison);
+          (!att.keywords.includes("soar") || b.keywords.includes("soar") || b.keywords.includes("snare") || b.range > 1 || garrison);
         const expCounter = bCounters ? this.getUnitPower(b) * 4 / 6 + this.getUnitPower(b) / 6 : 0;
         const attDies = expCounter >= this.getUnitToughness(att) - att.damage;
         let score;
@@ -781,7 +853,7 @@ export class HexMagicEngine {
       }
       if (target.kind === "unit" && !this.units.some(x => x.id === target.unitId)) {
         this.addLog(`${att.card.name}'s attack on ${declaredName} fizzled (target already destroyed).`);
-        if (!att.keywords.includes("vigilance")) att.tapped = true;
+        if (!att.keywords.includes("sentinel")) att.tapped = true;
         continue;
       }
       if (blockedBy) this.addLog(`🛡 ${blockedBy.card.name} blocks ${att.card.name}! The attack is redirected onto ${blockedBy.card.name}.`);
@@ -817,9 +889,9 @@ export class HexMagicEngine {
     const isRanged = dist > 1;
     const charged = !isRanged && att.movedDist >= 2;
     const hitOn = isRanged ? 4 : (charged ? 2 : 3);
-    const attRoll = this.rollD6Pool(attPower, hitOn, att.keywords.includes("deathtouch") && target.kind === "unit");
+    const attRoll = this.rollD6Pool(attPower, hitOn, att.keywords.includes("bane") && target.kind === "unit");
 
-    if (!att.keywords.includes("vigilance")) att.tapped = true;
+    if (!att.keywords.includes("sentinel")) att.tapped = true;
     att.attacked = true;
 
     let counterRoll = null;
@@ -830,22 +902,22 @@ export class HexMagicEngine {
     const attHpBefore = Math.max(0, attTough - att.damage);
     let defPow = 0, defMaxHp = 20, defHpBefore = Math.max(0, opp.hp), defHpAfter = Math.max(0, opp.hp);
     if (target.kind === "tower") {
-      targetName = (opp.name === "You" ? "Your Tower" : `${opp.name}'s Tower`);
+      targetName = (opp.name === "You" ? "Your Citadel" : `${opp.name}'s Citadel`);
       opp.hp -= attRoll.dmg;
       defHpAfter = Math.max(0, opp.hp);
-      if (att.keywords.includes("lifelink")) me.hp = Math.min(20, me.hp + attRoll.dmg);
+      if (att.keywords.includes("leech")) me.hp = Math.min(20, me.hp + attRoll.dmg);
       this.lastVfx.push({ type: "burst", hex: opp.tower, color: 0xef4444 });
       fxInfo = { targetKind: "tower", targetOwner: opp.id, targetHex: { c: opp.tower.c, r: opp.tower.r }, targetUnitId: null, dmg: attRoll.dmg, hpAfter: opp.hp, defDied: false, counterDmg: null, attDied: false };
       this.addLog(`${att.card.name} ${charged ? "CHARGED " : ""}attacked ${targetName} for ${attRoll.dmg} dmg (${Math.max(0, opp.hp)} HP left)!`);
       if (opp.hp <= 0) {
         this.winner = att.owner;
-        this.addLog(`🏆 ${me.name} destroyed the enemy Tower and WINS!`);
+        this.addLog(`🏆 ${me.name} destroyed the enemy Citadel and WINS!`);
       }
     } else {
       const def = this.units.find(x => x.id === target.unitId);
       if (!def) return { ok: false };
       targetName = def.card.name;
-      if (att.keywords.includes("lifelink")) me.hp = Math.min(20, me.hp + attRoll.dmg);
+      if (att.keywords.includes("leech")) me.hp = Math.min(20, me.hp + attRoll.dmg);
 
       const defTough = this.getUnitToughness(def);
       defPow = this.getUnitPower(def);
@@ -858,11 +930,11 @@ export class HexMagicEngine {
       // Melee counter-strike
       const defGarrison = hexDist(att, opp.tower) === 1;
       const defCanCounter = dist === 1 && !def.pacified && this.getUnitPower(def) > 0 &&
-        (!att.keywords.includes("flying") || def.keywords.includes("flying") || def.keywords.includes("reach") || def.range > 1 || defGarrison);
+        (!att.keywords.includes("soar") || def.keywords.includes("soar") || def.keywords.includes("snare") || def.range > 1 || defGarrison);
 
-      if (defCanCounter && !(att.keywords.includes("first_strike") && defDead)) {
-        counterRoll = this.rollD6Pool(this.getUnitPower(def), 3, def.keywords.includes("deathtouch"));
-        if (def.keywords.includes("lifelink")) opp.hp = Math.min(20, opp.hp + counterRoll.dmg);
+      if (defCanCounter && !(att.keywords.includes("quickstrike") && defDead)) {
+        counterRoll = this.rollD6Pool(this.getUnitPower(def), 3, def.keywords.includes("bane"));
+        if (def.keywords.includes("leech")) opp.hp = Math.min(20, opp.hp + counterRoll.dmg);
         att.damage += counterRoll.dmg;
       }
 
@@ -870,19 +942,22 @@ export class HexMagicEngine {
       this.lastVfx.push({ type: "burst", hex: def, color: 0xf59e0b });
       fxInfo = { targetKind: "unit", targetOwner: def.owner, targetHex: { c: def.c, r: def.r }, targetUnitId: def.id, dmg: attRoll.dmg, lethal: attRoll.lethal, defDied: false, counterDmg: counterRoll ? counterRoll.dmg : null, attDied: false, trample: null };
 
-      let msg = `${att.card.name} ${charged ? "CHARGED " : ""}hit ${def.card.name} for ${attRoll.dmg}${attRoll.lethal ? " (Deathtouch!)" : ""}`;
+      let msg = `${att.card.name} ${charged ? "CHARGED " : ""}hit ${def.card.name} for ${attRoll.dmg}${attRoll.lethal ? " (Bane!)" : ""}`;
       if (counterRoll) msg += ` | Counter: ${counterRoll.dmg}`;
       this.addLog(msg);
 
+      if (!defDead && attRoll.dmg > 0 && att.keywords.includes("shove")) {
+        this.shoveUnitAway(def, attHex);
+      }
       if (defDead) {
         this.units = this.units.filter(x => x.id !== def.id);
         opp.graveyard.push(def.card);
-        this.addLog(`${def.card.name} was destroyed!`);
+        this.addLog(`${def.card.name} was felled!`);
         fxInfo.defDied = true;
-        if (att.keywords.includes("trample") && excess > 0 && hexDist(def, opp.tower) === 1) {
+        if (att.keywords.includes("overrun") && excess > 0 && hexDist(def, opp.tower) === 1) {
           opp.hp -= excess;
           fxInfo.trample = { owner: opp.id, c: opp.tower.c, r: opp.tower.r, amount: excess, hpAfter: opp.hp };
-          this.addLog(`Trample dealt ${excess} excess damage to ${opp.name}'s Tower (${Math.max(0, opp.hp)} HP)!`);
+          this.addLog(`Overrun dealt ${excess} excess damage to ${opp.name}'s Citadel (${Math.max(0, opp.hp)} HP)!`);
           if (opp.hp <= 0) this.winner = att.owner;
         }
       }
@@ -935,7 +1010,7 @@ export class HexMagicEngine {
       this.addLog(`— ${this.players[this.activePlayer].name}: ${this.phase} Phase —`);
     } else {
       // End step: heal surviving units, discard down to 7, pass turn
-      for (const u of this.units) { u.damage = 0; u.tempBonus = 0; }
+      for (const u of this.units) { u.damage = 0; u.tempBonus = 0; u.tempBonusT = 0; }
       const p = this.players[this.activePlayer];
       while (p.hand.length > 7) p.graveyard.push(p.hand.pop());
 

@@ -596,6 +596,7 @@ const NAME_RULES = [
 ];
 
 export function pickFigure(card) {
+  if (card && card.figure && card.figure !== "spell") return card.figure;
   if (!card) return "warrior";
   if (card.type === "planeswalker" || card.archetype === "planeswalker") return "planeswalker";
   if (card.archetype === "shrine" || card.type === "enchantment") return "shrine";
@@ -645,7 +646,7 @@ export function buildFigure(card, team) {
     case "batFlyer": info = batFlyer(g); break;
     case "vampire": info = vampire(g); break;
     case "wall": info = wall(g, team); break;
-    case "wizard": info = wizard(g, { robe: (card.colors || []).includes("U") ? 0x2563eb : 0x6d28d9 }, team); break;
+    case "wizard": info = wizard(g, { robe: card.faction === "Tideborn" ? 0x0284c7 : (card.faction === "Solari" ? 0xd97706 : (card.faction === "Verdant" ? 0x15803d : 0x6d28d9)) }, team); break;
     case "archer": info = archerFigure(g, {}, team); break;
     case "knight": info = knight(g, {}, team); break;
     case "rider": info = rider(g, { devil: /hellrider|devil/i.test((card.name || "") + (card.typeLine || "")), hood: /murderous/i.test(card.name || ""), armor: /murderous/i.test(card.name || "") ? 0x27272a : 0x7f1d1d, coat: /hellrider/i.test(card.name || "") ? 0x292524 : 0x6b4423, cape: /murderous/i.test(card.name || "") ? 0x3f3f46 : team.color }, team); break;

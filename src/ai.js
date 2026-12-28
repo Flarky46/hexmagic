@@ -50,19 +50,22 @@ export function unitValue(engine, u) {
 
   let val = p * 1.45 + Math.max(0, t) * 0.95;
   if (u.card.type === "planeswalker") val += 4.5;
-  if (u.keywords.includes("flying")) val += 1.6;
-  if (u.keywords.includes("lifelink")) val += 1.5;
-  if (u.keywords.includes("deathtouch")) val += 2.2;
-  if (u.keywords.includes("first_strike")) val += 1.2;
-  if (u.keywords.includes("ranged") || u.range > 1) val += 1.4;
-  if (u.keywords.includes("trample")) val += 0.7;
-  if (u.keywords.includes("vigilance")) val += 0.6;
-  if (u.keywords.includes("mana_dork")) val += engine.players[u.owner].lands < 4 ? 1.5 : 0.3;
-  if (u.keywords.includes("defender")) val = Math.max(1.8, t * 0.75);
+  if (u.keywords.includes("soar")) val += 1.6;
+  if (u.keywords.includes("leech")) val += 1.5;
+  if (u.keywords.includes("bane")) val += 2.2;
+  if (u.keywords.includes("quickstrike")) val += 1.2;
+  if (u.keywords.includes("volley") || u.range > 1) val += 1.4;
+  if (u.keywords.includes("overrun")) val += 0.7;
+  if (u.keywords.includes("sentinel")) val += 0.6;
+  if (u.keywords.includes("aegis")) val += 1.3;
+  if (u.keywords.includes("blink")) val += 1.2;
+  if (u.keywords.includes("shove")) val += 0.8;
+  if (u.keywords.includes("sparkweaver")) val += engine.players[u.owner].lands < 4 ? 1.5 : 0.3;
+  if (u.keywords.includes("bulwark")) val = Math.max(1.8, t * 0.75);
   if (u.pacified) val *= 0.15;
 
   // Proximity threat bonus
-  if (!u.keywords.includes("defender") && p > 0) {
+  if (!u.keywords.includes("bulwark") && p > 0) {
     val += Math.max(0, 4 - distToEnemyTower) * 0.45;
   }
   return val;
@@ -82,7 +85,7 @@ export function evaluateAttack(engine, att, target, bonusP = 0, bonusT = 0) {
 
   if (target.kind === "tower") {
     const killsTower = probKill(attPower, hitOn, opp.hp, false);
-    const lifelinkVal = att.keywords.includes("lifelink") && me.hp < 20 ? Math.min(20 - me.hp, expDmg) * 0.7 : 0;
+    const lifelinkVal = att.keywords.includes("leech") && me.hp < 20 ? Math.min(20 - me.hp, expDmg) * 0.7 : 0;
     const score = expDmg * 2.4 + killsTower * 40 + lifelinkVal + (charged ? 1.2 : 0);
     return { score, expDmg, pKillDef: killsTower, pDieAtt: 0, killsTower };
   }
@@ -92,19 +95,19 @@ export function evaluateAttack(engine, att, target, bonusP = 0, bonusT = 0) {
 
   const defPower = engine.getUnitPower(def);
   const defRemTough = engine.getUnitToughness(def) - def.damage;
-  const isAttDT = att.keywords.includes("deathtouch");
+  const isAttDT = att.keywords.includes("bane");
   const pKillDef = probKill(attPower, hitOn, defRemTough, isAttDT);
 
   const defGarrison = hexDist(att, opp.tower) === 1;
   const defCanCounter = dist === 1 && !def.pacified && defPower > 0 &&
-    (!att.keywords.includes("flying") || def.keywords.includes("flying") || def.keywords.includes("reach") || def.range > 1 || defGarrison);
+    (!att.keywords.includes("soar") || def.keywords.includes("soar") || def.keywords.includes("snare") || def.range > 1 || defGarrison);
 
   let pDieAtt = 0;
   let expCounterDmg = 0;
   if (defCanCounter) {
-    const rawPDie = probKill(defPower, 3, attTough, def.keywords.includes("deathtouch"));
+    const rawPDie = probKill(defPower, 3, attTough, def.keywords.includes("bane"));
     const rawExpCounter = expectedD6Damage(defPower, 3);
-    if (att.keywords.includes("first_strike")) {
+    if (att.keywords.includes("quickstrike")) {
       pDieAtt = (1 - pKillDef) * rawPDie;
       expCounterDmg = (1 - pKillDef) * rawExpCounter;
     } else {
@@ -119,9 +122,9 @@ export function evaluateAttack(engine, att, target, bonusP = 0, bonusT = 0) {
   // Bonus for killing a defender threatening our tower or blocking our path to enemy tower
   const nearMyTower = hexDist(def, me.tower) <= 2 ? 2.5 : 0;
   const nearOppTower = hexDist(def, opp.tower) <= 1 ? 1.4 : 0;
-  const lifelinkVal = att.keywords.includes("lifelink") && me.hp < 20 ? Math.min(20 - me.hp, expDmg) * 0.65 : 0;
-  const oppLifelinkPenalty = defCanCounter && def.keywords.includes("lifelink") && opp.hp < 20 ? expCounterDmg * 0.5 : 0;
-  const trampleVal = (att.keywords.includes("trample") && hexDist(def, opp.tower) === 1)
+  const lifelinkVal = att.keywords.includes("leech") && me.hp < 20 ? Math.min(20 - me.hp, expDmg) * 0.65 : 0;
+  const oppLifelinkPenalty = defCanCounter && def.keywords.includes("leech") && opp.hp < 20 ? expCounterDmg * 0.5 : 0;
+  const trampleVal = (att.keywords.includes("overrun") && hexDist(def, opp.tower) === 1)
     ? Math.max(0, expDmg - defRemTough) * 2.2 : 0;
 
   // Chip damage value if we survive and have other attackers/burn, tiny if unit heals at EOT
@@ -138,9 +141,9 @@ export function evaluateAttack(engine, att, target, bonusP = 0, bonusT = 0) {
 // Compute ZOC/danger-aware shortest distance from every hex to a goal hex for a specific unit
 function computeSafeDistances(engine, unit, goalHex) {
   const owner = unit.owner;
-  const flying = unit.keywords.includes("flying");
-  const menace = unit.keywords.includes("menace");
-  const attFirstStrike = unit.keywords.includes("first_strike");
+  const flying = unit.keywords.includes("soar");
+  const menace = unit.keywords.includes("intimidate");
+  const attFirstStrike = unit.keywords.includes("quickstrike");
   const attPower = engine.getUnitPower(unit);
 
   const dist = new Map();
@@ -171,9 +174,9 @@ function computeSafeDistances(engine, unit, goalHex) {
             adjCount++;
             const eTough = engine.getUnitToughness(e) - e.damage;
             const ePow = engine.getUnitPower(e);
-            if (e.keywords.includes("deathtouch") && !attFirstStrike) {
+            if (e.keywords.includes("bane") && !attFirstStrike) {
               dangerPenalty += 3.2; // Strongly flank around Deathtouch!
-            } else if (e.keywords.includes("defender") && eTough > attPower) {
+            } else if (e.keywords.includes("bulwark") && eTough > attPower) {
               dangerPenalty += 2.6; // Flank around Walls!
             } else if (ePow >= engine.getUnitToughness(unit) && !attFirstStrike) {
               dangerPenalty += 1.6;
@@ -204,7 +207,7 @@ function burnInHandForTower(engine, playerIdx) {
   if (!engine.inArcaneRelay(playerIdx, opp.tower)) return 0;
   let mana = p.mana;
   let total = 0;
-  const burns = p.hand.filter(c => c.effect === "burn").sort((a, b) => (b.dmg / Math.max(1, b.cmc)) - (a.dmg / Math.max(1, a.cmc)));
+  const burns = p.hand.filter(c => (c.effect === "burn" || c.effect === "drain")).sort((a, b) => (b.dmg / Math.max(1, b.cmc)) - (a.dmg / Math.max(1, a.cmc)));
   for (const b of burns) {
     if (b.cmc <= mana) {
       mana -= b.cmc;
@@ -221,13 +224,13 @@ function chooseDeployHex(engine, playerIdx, card, validHexes) {
   const opp = engine.players[1 - playerIdx];
   const enemies = engine.units.filter(u => u.owner !== playerIdx && u.isCombatant && !u.pacified);
   const kws = card.keywords || [];
-  const isDefender = kws.includes("defender") || kws.includes("deathtouch");
-  const isRangedOrSupport = (card.range || 1) > 1 || kws.includes("mana_dork") || card.type === "planeswalker";
-  const isFlying = kws.includes("flying");
-  const hasHaste = kws.includes("haste");
+  const isDefender = kws.includes("bulwark") || kws.includes("bane");
+  const isRangedOrSupport = (card.range || 1) > 1 || kws.includes("sparkweaver") || card.type === "planeswalker";
+  const isFlying = kws.includes("soar");
+  const hasHaste = kws.includes("swift");
 
   // Detect enemy flyers or threats near our tower
-  const enemyFlyers = enemies.filter(e => e.keywords.includes("flying"));
+  const enemyFlyers = enemies.filter(e => e.keywords.includes("soar"));
   const threatsNearMyTower = enemies.filter(e => hexDist(e, me.tower) <= 3);
 
   let best = validHexes[0];
@@ -264,7 +267,7 @@ function chooseDeployHex(engine, playerIdx, card, validHexes) {
         // Prefer lane WITHOUT enemy walls or deathtouch
         for (const e of enemies) {
           const laneDiff = Math.abs(h.r - e.r);
-          if (e.keywords.includes("defender") || e.keywords.includes("deathtouch")) {
+          if (e.keywords.includes("bulwark") || e.keywords.includes("bane")) {
             if (laneDiff === 0) score -= 2.2;
             else if (laneDiff >= 2) score += 1.4;
           }
@@ -308,20 +311,20 @@ function evaluateSpellInMain(engine, playerIdx, card, isMain2 = false) {
   }
 
   // Creatures & Planeswalkers
-  if (card.type === "creature" || card.type === "planeswalker") {
+  if (card.type === "champion") {
     const hex = chooseDeployHex(engine, playerIdx, card, targets);
     if (!hex) return null;
     const baseVal = (card.cmc || 1) * 2.0 + (card.power || 0) * 0.9 + (card.toughness || card.loyalty || 1) * 0.6
-      + ((card.keywords || []).includes("haste") ? 1.8 : 0)
-      + ((card.keywords || []).includes("flying") ? 1.5 : 0)
+      + ((card.keywords || []).includes("swift") ? 1.8 : 0)
+      + ((card.keywords || []).includes("soar") ? 1.5 : 0)
       + (card.type === "planeswalker" ? 3.5 : 0)
-      + ((card.keywords || []).includes("mana_dork") && me.lands <= 3 ? 2.5 : 0);
+      + ((card.keywords || []).includes("sparkweaver") && me.lands <= 3 ? 2.5 : 0);
     // In MAIN1, prefer deploying haste/mana_dork/board presence; in MAIN2 deploy anything remaining
     return { target: hex, value: baseVal };
   }
 
   // Artifacts & Anthems
-  if (card.type === "artifact" || (card.type === "enchantment" && card.effect === "anthem")) {
+  if (card.type === "pillar") {
     const myCreatures = engine.units.filter(u => u.owner === playerIdx && u.isCombatant).length;
     // Place shrine/relic safely near our tower
     targets.sort((a, b) => hexDist(a, me.tower) - hexDist(b, me.tower));
@@ -334,16 +337,16 @@ function evaluateSpellInMain(engine, playerIdx, card, isMain2 = false) {
     let bestT = null, bestV = -1e9;
     for (const t of targets) {
       const u = engine.units.find(x => x.id === t.unitId);
-      if (!u || u.keywords.includes("defender") || u.pacified) continue;
-      if (u.keywords.includes("mana_dork") && targets.length > 1) continue;
-      const v = (u.sick ? 1.5 : 4.0) + (u.keywords.includes("flying") ? 2.5 : 0) + engine.getUnitPower(u) * 0.7 + (u.range > 1 ? 1.2 : 0);
+      if (!u || u.keywords.includes("bulwark") || u.pacified) continue;
+      if (u.keywords.includes("sparkweaver") && targets.length > 1) continue;
+      const v = (u.sick ? 1.5 : 4.0) + (u.keywords.includes("soar") ? 2.5 : 0) + engine.getUnitPower(u) * 0.7 + (u.range > 1 ? 1.2 : 0);
       if (v > bestV) { bestV = v; bestT = t; }
     }
     return bestT ? { target: bestT, value: bestV } : null;
   }
 
   // Burn (Lightning Bolt, Shock) — ONLY enemy units or enemy tower!
-  if (card.effect === "burn") {
+  if ((card.effect === "burn" || card.effect === "drain")) {
     const dmg = card.dmg || 3;
     // 1. Check lethal on enemy tower!
     const towerTgt = targets.find(t => t.kind === "tower" && t.owner === 1 - playerIdx);
@@ -377,14 +380,14 @@ function evaluateSpellInMain(engine, playerIdx, card, isMain2 = false) {
   }
 
   // Hard removal (Swords to Plowshares, Doom Blade, Pacifism)
-  if (card.effect === "exile_creature" || card.effect === "destroy_creature" || card.effect === "pacify") {
+  if (card.effect === "exile_creature" || card.effect === "destroy_creature" || card.effect === "pacify" || card.effect === "burn_shove") {
     let bestT = null, bestV = -1e9;
     for (const t of targets) {
       const u = engine.units.find(x => x.id === t.unitId);
       if (!u || u.owner === playerIdx || u.pacified) continue;
       let v = unitValue(engine, u);
       if (hexDist(u, me.tower) <= 2) v += 4.0;
-      if (u.keywords.includes("flying") || u.keywords.includes("deathtouch") || u.keywords.includes("lifelink")) v += 1.5;
+      if (u.keywords.includes("soar") || u.keywords.includes("bane") || u.keywords.includes("leech")) v += 1.5;
       if (card.effect === "exile_creature" && opp.hp < 20) {
         // Swords heals opponent by unit's power (capped at 20), slight penalty if opponent is low
         v -= Math.min(20 - opp.hp, engine.getUnitPower(u)) * 0.35;
@@ -398,7 +401,7 @@ function evaluateSpellInMain(engine, playerIdx, card, isMain2 = false) {
   }
 
   // AoE Wrath of God: search ALL Arcane Relay hexes for max net value!
-  if (card.effect === "aoe_wrath") {
+  if ((card.effect === "aoe_wrath" || card.effect === "aoe_burn")) {
     const radius = card.radius || 2;
     let bestT = null, bestNet = -1e9;
     for (const t of targets) {
@@ -427,13 +430,13 @@ export function chooseBestMove(engine, playerIdx, unit) {
   const me = engine.players[playerIdx];
   const opp = engine.players[1 - playerIdx];
   const isRanged = unit.range > 1;
-  const isFlying = unit.keywords.includes("flying");
+  const isFlying = unit.keywords.includes("soar");
   const attPower = engine.getUnitPower(unit);
   const attTough = engine.getUnitToughness(unit) - unit.damage;
 
   const enemies = engine.units.filter(u => u.owner !== playerIdx && u.isCombatant && !u.pacified);
   const threatsNearMyTower = enemies.filter(e => hexDist(e, me.tower) <= 2 && engine.getUnitPower(e) > 0);
-  const enemyFlyersNearMyTower = enemies.filter(e => e.keywords.includes("flying") && hexDist(e, me.tower) <= 3);
+  const enemyFlyersNearMyTower = enemies.filter(e => e.keywords.includes("soar") && hexDist(e, me.tower) <= 3);
 
   // Check if we are in defensive mode
   const needDefense = (threatsNearMyTower.length > 0 && me.hp <= 14) ||
@@ -505,7 +508,7 @@ export function chooseBestMove(engine, playerIdx, unit) {
 
       if (de <= unit.range) {
         // Check if attacking e from cand is good
-        const canHitFlyer = !e.keywords.includes("flying") || isFlying || isRanged || unit.keywords.includes("reach") || hexDist(e, me.tower) === 1;
+        const canHitFlyer = !e.keywords.includes("soar") || isFlying || isRanged || unit.keywords.includes("snare") || hexDist(e, me.tower) === 1;
         if (canHitFlyer) {
           const simUnit = { ...unit, c: cand.c, r: cand.r, movedDist: unit.movedDist + cand.dist };
           const ev = evaluateAttack(engine, simUnit, { kind: "unit", c: e.c, r: e.r, unitId: e.id });
@@ -518,11 +521,11 @@ export function chooseBestMove(engine, playerIdx, unit) {
         if (isRanged) {
           score -= 6.0; // Ranged units MUST kite!
         } else if (!isFlying) {
-          if (e.keywords.includes("deathtouch") && !unit.keywords.includes("first_strike") && attPower > 1) {
+          if (e.keywords.includes("bane") && !unit.keywords.includes("quickstrike") && attPower > 1) {
             score -= 6.5; // Don't feed a real creature to Typhoid Rats!
-          } else if (e.keywords.includes("defender") && eTough > attPower) {
+          } else if (e.keywords.includes("bulwark") && eTough > attPower) {
             score -= 4.5; // Don't get stuck in a Wall of Omens!
-          } else if (ePow >= attTough && !unit.keywords.includes("first_strike") && bestFavorableAttack < 1.0) {
+          } else if (ePow >= attTough && !unit.keywords.includes("quickstrike") && bestFavorableAttack < 1.0) {
             score -= 2.5;
           }
         }
@@ -556,7 +559,8 @@ function tryCombatInstant(engine, playerIdx) {
   const pumpIdx = me.hand.findIndex(c => c.effect === "pump" && c.cmc <= me.mana);
   if (pumpIdx !== -1) {
     const pumpCard = me.hand[pumpIdx];
-    const bonus = pumpCard.bonus || 3;
+    const bonus = pumpCard.bonus || 2;
+    const bonusT = pumpCard.bonusT ?? bonus;
     const readyAttackers = engine.units.filter(u =>
       u.owner === playerIdx && u.isCombatant && !u.sick && !u.tapped && !u.pacified && !u.attacked && engine.inArcaneRelay(playerIdx, u)
     );
@@ -601,10 +605,10 @@ export function aiChooseStackResponse(engine, playerIdx) {
   const ctrIdx = me.hand.findIndex(c => c.effect === "counter" && c.cmc <= me.mana);
   if (ctrIdx !== -1) {
     let shouldCounter = false;
-    if (card.effect === "aoe_wrath") shouldCounter = true;
+    if ((card.effect === "aoe_wrath" || card.effect === "aoe_burn")) shouldCounter = true;
     else if (card.type === "planeswalker") shouldCounter = true;
-    else if (card.effect === "burn" && top.target?.kind === "tower" && me.hp <= (card.dmg || 3) + 3) shouldCounter = true;
-    else if (card.effect === "exile_creature" || card.effect === "destroy_creature" || card.effect === "pacify") {
+    else if ((card.effect === "burn" || card.effect === "drain") && top.target?.kind === "tower" && me.hp <= (card.dmg || 3) + 3) shouldCounter = true;
+    else if (card.effect === "exile_creature" || card.effect === "destroy_creature" || card.effect === "pacify" || card.effect === "burn_shove") {
       const tgt = engine.units.find(u => u.id === top.target?.unitId);
       if (tgt && tgt.owner === playerIdx && unitValue(engine, tgt) >= 5.0) shouldCounter = true;
     } else if (card.cmc >= 3) shouldCounter = true;
@@ -617,7 +621,7 @@ export function aiChooseStackResponse(engine, playerIdx) {
   }
 
   // 2. Giant Growth to save a friendly unit from opponent's burn spell!
-  if (card.effect === "burn" && top.target?.kind === "unit") {
+  if ((card.effect === "burn" || card.effect === "drain") && top.target?.kind === "unit") {
     const u = engine.units.find(x => x.id === top.target.unitId);
     if (u && u.owner === playerIdx && engine.inArcaneRelay(playerIdx, u)) {
       const remTough = engine.getUnitToughness(u) - u.damage;
@@ -632,10 +636,10 @@ export function aiChooseStackResponse(engine, playerIdx) {
   // 3. Blowout instant removal/burn in response to opponent's Rancor or Giant Growth!
   if ((card.effect === "aura_pump" || card.effect === "pump") && top.target?.kind === "unit") {
     const u = engine.units.find(x => x.id === top.target.unitId);
-    if (u && u.owner !== playerIdx && engine.inArcaneRelay(playerIdx, u) && !u.keywords.includes("hexproof") && !u.keywords.includes("shroud")) {
+    if (u && u.owner !== playerIdx && engine.inArcaneRelay(playerIdx, u) && !u.keywords.includes("aegis") && !u.keywords.includes("shroud")) {
       const remIdx = me.hand.findIndex(c =>
-        c.type === "instant" && c.cmc <= me.mana &&
-        (c.effect === "destroy_creature" || c.effect === "exile_creature" || (c.effect === "burn" && (c.dmg || 3) >= (engine.getUnitToughness(u) - u.damage)))
+        c.type === "surge" && c.cmc <= me.mana &&
+        (c.effect === "destroy_creature" || c.effect === "exile_creature" || ((c.effect === "burn" || c.effect === "drain") && (c.dmg || 3) >= (engine.getUnitToughness(u) - u.damage)))
       );
       if (remIdx !== -1) {
         return { handIdx: remIdx, target: { kind: "unit", c: u.c, r: u.r, unitId: u.id } };
@@ -657,16 +661,16 @@ export function aiChooseOpponentTurnInstant(engine, playerIdx, windowKind) {
   if (windowKind === "before_combat") {
     const threats = engine.units
       .filter(u => u.owner !== playerIdx && u.isCombatant && !u.sick && !u.tapped && !u.pacified && engine.inArcaneRelay(playerIdx, u))
-      .filter(u => !u.keywords.includes("hexproof") && !u.keywords.includes("shroud"))
+      .filter(u => !u.keywords.includes("aegis") && !u.keywords.includes("shroud"))
       .filter(u => hexDist(u, me.tower) <= u.range || u.movedDist >= 2)
       .sort((a, b) => unitValue(engine, b) - unitValue(engine, a));
 
     for (const th of threats) {
       const remTough = engine.getUnitToughness(th) - th.damage;
       const idx = me.hand.findIndex(c =>
-        c.type === "instant" && c.cmc <= me.mana &&
+        c.type === "surge" && c.cmc <= me.mana &&
         (
-          (c.effect === "burn" && (c.dmg || 3) >= remTough) ||
+          ((c.effect === "burn" || c.effect === "drain") && (c.dmg || 3) >= remTough) ||
           ((c.effect === "destroy_creature" || c.effect === "exile_creature") && unitValue(engine, th) >= 4.2)
         )
       );
@@ -678,12 +682,12 @@ export function aiChooseOpponentTurnInstant(engine, playerIdx, windowKind) {
 
   // End of opponent's turn: spend leftover mana on Opt (draw) or lethal/tower burn!
   if (windowKind === "end_of_turn") {
-    const optIdx = me.hand.findIndex(c => c.type === "instant" && c.effect === "draw" && c.cmc <= me.mana);
+    const optIdx = me.hand.findIndex(c => c.type === "surge" && c.effect === "draw" && c.cmc <= me.mana);
     if (optIdx !== -1) {
       return { handIdx: optIdx, target: { kind: "self", c: me.tower.c, r: me.tower.r } };
     }
     if (engine.inArcaneRelay(playerIdx, opp.tower)) {
-      const burnIdx = me.hand.findIndex(c => c.type === "instant" && c.effect === "burn" && c.cmc <= me.mana);
+      const burnIdx = me.hand.findIndex(c => c.type === "surge" && (c.effect === "burn" || c.effect === "drain") && c.cmc <= me.mana);
       if (burnIdx !== -1) {
         return { handIdx: burnIdx, target: { kind: "tower", c: opp.tower.c, r: opp.tower.r, owner: 1 - playerIdx } };
       }
@@ -710,7 +714,7 @@ export function runSmartAiStep(engine, playerIdx) {
 
     // 1. Play land first
     if (!me.landPlayedThisTurn) {
-      const landIdx = me.hand.findIndex(c => c.type === "land");
+      const landIdx = me.hand.findIndex(c => c.type === "conduit");
       if (landIdx !== -1) {
         engine.playLand(playerIdx, landIdx);
         return "step";
@@ -730,7 +734,7 @@ export function runSmartAiStep(engine, playerIdx) {
     const reserve = (hasCounter ? 2 : 0) + (hasPump ? 1 : 0);
 
     // 2. Smart mana dork tapping: only tap if doing so unlocks a castable spell!
-    const readyDorks = engine.units.filter(u => u.owner === playerIdx && !u.sick && !u.tapped && !u.pacified && u.keywords.includes("mana_dork"));
+    const readyDorks = []; // Sparkweaver grants +1 Spark automatically at start of turn
     const maxPotentialMana = me.mana + readyDorks.length;
 
     // Evaluate all castable spells within spendable mana
@@ -738,7 +742,7 @@ export function runSmartAiStep(engine, playerIdx) {
       let best = null;
       for (let i = 0; i < me.hand.length; i++) {
         const c = me.hand[i];
-        if (c.type === "land" || c.cmc > availMana) continue;
+        if (c.type === "conduit" || c.cmc > availMana) continue;
         const res = evaluateSpellInMain(engine, playerIdx, c, isMain2);
         if (res && (!best || res.value > best.value)) {
           best = { idx: i, card: c, ...res };
@@ -777,7 +781,7 @@ export function runSmartAiStep(engine, playerIdx) {
     const movers = engine.units
       .filter(u => u.owner === playerIdx && u.isCombatant && !u.sick && !u.tapped && !u.pacified && u.moveLeft > 0)
       .sort((a, b) => {
-        const score = u => (u.keywords.includes("flying") ? 20 : 0) + (u.range > 1 ? 10 : 0) + engine.getUnitPower(u);
+        const score = u => (u.keywords.includes("soar") ? 20 : 0) + (u.range > 1 ? 10 : 0) + engine.getUnitPower(u);
         return score(b) - score(a);
       });
 
@@ -815,7 +819,7 @@ export function runSmartAiStep(engine, playerIdx) {
     const attackers = engine.units
       .filter(u => u.owner === playerIdx && u.isCombatant && !u.sick && !u.tapped && !u.pacified && !u.attacked)
       .sort((a, b) => {
-        const ord = u => (u.range > 1 ? 30 : 0) + (u.keywords.includes("first_strike") ? 15 : 0) + engine.getUnitPower(u);
+        const ord = u => (u.range > 1 ? 30 : 0) + (u.keywords.includes("quickstrike") ? 15 : 0) + engine.getUnitPower(u);
         return ord(b) - ord(a);
       });
 

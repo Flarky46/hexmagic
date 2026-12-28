@@ -397,7 +397,7 @@ export class HexScene3D {
           leyGrp.add(crystalOrbit);
 
           // Always-readable floating "+1 MANA" label
-          const label = makeTextSprite("💎 +1 MANA", "#042f2e", "#2dd4bf", "#ccfbf1", 0.86);
+          const label = makeTextSprite("💎 +1 SPARK", "#042f2e", "#2dd4bf", "#ccfbf1", 0.86);
           label.position.set(0, 0.56, -0.78);
           leyGrp.add(label);
 
@@ -616,10 +616,10 @@ export class HexScene3D {
     // Crisp P/T + keyword badge
     if (unit.isCombatant) {
       const icons = [];
-      if (unit.keywords.includes("flying")) icons.push("✦");
+      if (unit.keywords.includes("soar") || unit.keywords.includes("blink")) icons.push("✦");
       else if (unit.range > 1) icons.push("◎");
-      if (unit.keywords.includes("deathtouch")) icons.push("☠");
-      if (unit.keywords.includes("first_strike")) icons.push("⚡");
+      if (unit.keywords.includes("bane")) icons.push("☠");
+      if (unit.keywords.includes("quickstrike")) icons.push("⚡");
       if (unit.keywords.includes("lifelink")) icons.push("♥");
       if (unit.keywords.includes("defender")) icons.push("🛡");
       const iconStr = icons.length ? " " + icons.slice(0, 2).join("") : "";
@@ -634,7 +634,7 @@ export class HexScene3D {
       sp.position.set(0, 0.36, -0.32);
       grp.add(sp);
     } else {
-      const sp = makeTextSprite(unit.card.type === "artifact" ? "RELIC" : "SHRINE", "#422006", "#facc15", "#fef08a", 0.66);
+      const sp = makeTextSprite("PILLAR", "#422006", "#facc15", "#fef08a", 0.66);
       sp.position.set(0, 0.42, -0.32);
       grp.add(sp);
     }
@@ -662,7 +662,7 @@ export class HexScene3D {
       ref.grp.remove(ref.label);
       if (ref.label.material.map) ref.label.material.map.dispose();
       ref.label.material.dispose();
-      const txt = owner === 0 ? "💎 +1 MANA · YOU" : (owner === 1 ? "💎 +1 MANA · VEX" : "💎 +1 MANA");
+      const txt = owner === 0 ? "💎 +1 SPARK · YOU" : (owner === 1 ? "💎 +1 SPARK · VEX" : "💎 +1 SPARK");
       const bg = owner === 0 ? "#0c4a6e" : (owner === 1 ? "#7f1d1d" : "#042f2e");
       const bd = owner === 0 ? "#38bdf8" : (owner === 1 ? "#f87171" : "#2dd4bf");
       ref.label = makeTextSprite(txt, bg, bd, "#f0fdfa", 0.84);

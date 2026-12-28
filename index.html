@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⬡</text></svg>" />
-  <title>HexMagic — Play vs Vex</title>
-  <script type="module" crossorigin src="./assets/index-Dz3xfd-f.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BQPp6l99.css">
+  <title>HexMagic: Shardreach — Play vs Vex</title>
+  <script type="module" crossorigin src="./assets/index-DXYjJATs.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-rmoPfOqf.css">
 </head>
 <body>
   <div id="app">
@@ -16,7 +16,7 @@
     <header id="hud-top">
       <div class="player-pill p1" id="p1-pill">
         <div class="p-name" id="p1-name">You</div>
-        <div class="p-stats"><span class="p-compact-name" id="p1-compact-name">You · </span><span id="p1-hp">20</span><span class="p-extra"> HP · <span id="p1-mana">0/0</span> Mana</span></div>
+        <div class="p-stats"><span class="p-compact-name" id="p1-compact-name">You · </span><span id="p1-hp">20</span><span class="p-extra"> HP · <span id="p1-mana">0/0</span> Spark</span></div>
       </div>
 
       <div class="phase-center">
@@ -32,7 +32,7 @@
 
       <div class="player-pill p2" id="p2-pill">
         <div class="p-name" id="p2-name">Vex</div>
-        <div class="p-stats"><span class="p-compact-name" id="p2-compact-name">Vex · </span><span id="p2-hp">20</span><span class="p-extra"> HP · <span id="p2-mana">0/0</span> Mana</span></div>
+        <div class="p-stats"><span class="p-compact-name" id="p2-compact-name">Vex · </span><span id="p2-hp">20</span><span class="p-extra"> HP · <span id="p2-mana">0/0</span> Spark</span></div>
       </div>
 
       <button id="btn-menu" class="menu-toggle" type="button" title="Menu" aria-label="Open menu" aria-expanded="false">☰</button>
@@ -77,7 +77,7 @@
     <!-- Spell Stack Panel -->
     <div id="stack-panel" class="hidden">
       <div class="stack-header">
-        <span>⚡ SPELL STACK</span>
+        <span>⚡ THE WEAVE</span>
         <button id="btn-resolve-stack" class="btn-accent">Let Resolve</button>
       </div>
       <div id="stack-items"></div>
@@ -103,7 +103,7 @@
       </div>
     </div>
 
-    <!-- MTG Arena-style Card Preview (big readable card with Play/Cast) -->
+    <!-- Fanned Card Preview (big readable card with Play/Cast) -->
     <div id="card-preview" class="hidden" role="dialog" aria-modal="false" aria-label="Card preview">
       <div class="cp-backdrop" id="cp-backdrop"></div>
       <div class="cp-card">
@@ -140,7 +140,7 @@
     <!-- Bottom Hand Drawer -->
     <section id="hand-drawer">
       <div id="hand-handle">
-        <span id="hand-title">Your Hand (7) · Mana: 0</span>
+        <span id="hand-title">Your Hand (7) · Spark: 0</span>
         <button id="btn-toggle-hand" class="btn-mini">▼ Hide</button>
       </div>
       <div id="hand-cards"></div>
@@ -158,7 +158,7 @@
       </div>
     </div>
 
-    <!-- New Game / Deck & Moxfield Import Modal -->
+    <!-- New Game / Shardreach Faction Deck Picker -->
     <div id="deck-modal" class="modal hidden">
       <div class="modal-card modal-wide">
         <div class="modal-head">
@@ -176,27 +176,28 @@
 
         <div class="deck-grid">
           <div class="deck-col">
-            <label>Your Built-in Deck</label>
+            <label>Your Shardreach Order</label>
             <select id="sel-p1-deck">
-              <option value="Gruul Aggro">Gruul Aggro (R/G Creatures &amp; Burn)</option>
-              <option value="Azorius Control">Azorius Control (U/W Spells &amp; Flyers)</option>
-              <option value="Rakdos Midrange">Rakdos Midrange (B/R Deathtouch &amp; PW)</option>
+              <option value="Solari — Dawnshield Phalanx">☀️ Solari — Dawnshield Phalanx</option>
+              <option value="Tideborn — Aether Current">🌊 Tideborn — Aether Current</option>
+              <option value="Hollow — Nightveil Syndicate">🌙 Hollow — Nightveil Syndicate</option>
+              <option value="Cinder — Forgebreak Raiders">🔥 Cinder — Forgebreak Raiders</option>
+              <option value="Verdant — Thornwood Stampede">🌿 Verdant — Thornwood Stampede</option>
             </select>
-            <label>Or Paste Moxfield URL / Decklist (Your Deck)</label>
-            <textarea id="txt-p1-import" rows="5" placeholder="Paste a Moxfield URL (https://moxfield.com/decks/...) or card list:&#10;4 Lightning Bolt&#10;4 Goblin Guide&#10;20 Mountain"></textarea>
+            <p class="deck-desc" id="p1-deck-desc">Disciplined shieldwall, empowering Pillars, Citadel-mending light, and winged paladins.</p>
           </div>
           <div class="deck-col">
-            <label>Vex's Built-in Deck</label>
+            <label>Vex's Shardreach Order</label>
             <select id="sel-p2-deck">
-              <option value="Azorius Control" selected>Azorius Control (U/W Spells &amp; Flyers)</option>
-              <option value="Rakdos Midrange">Rakdos Midrange (B/R Deathtouch &amp; PW)</option>
-              <option value="Gruul Aggro">Gruul Aggro (R/G Creatures &amp; Burn)</option>
+              <option value="Solari — Dawnshield Phalanx">☀️ Solari — Dawnshield Phalanx</option>
+              <option value="Tideborn — Aether Current">🌊 Tideborn — Aether Current</option>
+              <option value="Hollow — Nightveil Syndicate">🌙 Hollow — Nightveil Syndicate</option>
+              <option value="Cinder — Forgebreak Raiders" selected>🔥 Cinder — Forgebreak Raiders</option>
+              <option value="Verdant — Thornwood Stampede">🌿 Verdant — Thornwood Stampede</option>
             </select>
-            <label>Or Paste Moxfield URL / Decklist (Vex's Deck)</label>
-            <textarea id="txt-p2-import" rows="5" placeholder="Optional: paste a Moxfield URL or card list for Vex..."></textarea>
+            <p class="deck-desc" id="p2-deck-desc">Relentless Swift raiders, direct-damage burn Surges, and Shove knockback to shatter blockers.</p>
           </div>
         </div>
-        <p class="import-note">Note: Moxfield often blocks direct URL fetches from the browser. If a URL is blocked, open your deck on Moxfield → <strong>More → Export → Copy for MTGO/Arena</strong> and paste the list above.</p>
         <div id="import-status" class="import-status"></div>
         <div class="modal-foot">
           <button id="btn-start-decks" class="btn-primary">Start New Game</button>
@@ -213,16 +214,16 @@
         </div>
         <div class="rules-body">
           <ul>
-            <li><strong>Goal:</strong> Destroy Vex's Tower (20 HP).</li>
-            <li><strong>💎 Leylines:</strong> Control either glowing crystal hex with a creature at the start of your turn for <strong>+1 extra mana</strong> (+2 for both).</li>
+            <li><strong>Goal:</strong> Destroy Vex's <strong>Citadel</strong> (20 HP).</li>
+            <li><strong>Conduits &amp; Spark:</strong> Play 1 <strong>Conduit</strong> per turn in a Main Phase for +1 max <strong>Spark</strong>.</li>
+            <li><strong>💎 Wellsprings:</strong> Hold either glowing side hex with a Champion at the start of your turn for <strong>+1 bonus Spark</strong> (+2 for both).</li>
             <li><strong>Turn Flow:</strong> Main 1 → Move → Combat → Main 2.</li>
-            <li><strong>Deploy:</strong> Creatures deploy within 2 hexes of your Tower (or adjacent to your Planeswalker).</li>
-            <li><strong>Leylines (Teal Hexes):</strong> Hold a Leyline at the start of your turn for +1 bonus mana.</li>
-            <li><strong>Move (2 hexes):</strong> Ground units stop when stepping adjacent to an enemy (Zone of Control). Flyers ignore ZOC. Moving 2 hexes grants <strong>Charge (2+ to hit!)</strong>.</li>
-            <li><strong>Combat &amp; Blockers:</strong> Attackers declare their attacks and targets first. Then the defender may assign blockers. A unit can block an attacker adjacent to it, or up to 2 hexes away if the blocker is Ranged. Only <strong>Flying</strong> or <strong>Reach</strong> units can block a Flyer (Tower Garrison defenders can still intercept Flyers attacking their Tower). A blocked attack is redirected onto the blocker; unblocked attacks hit their declared target. Then dice resolve.</li>
-            <li><strong>Combat Dice (d6):</strong> Roll dice equal to Power. Melee hits on <strong>3+</strong> (<strong>2+</strong> on Charge). Ranged (2 hexes) hits on <strong>4+</strong> with no counter-strike. <strong>Every 6 Crits for 2 dmg!</strong></li>
-            <li><strong>Tower Garrison:</strong> Ground defenders adjacent to their own Tower can intercept &amp; counter-strike Flyers.</li>
-            <li><strong>Instants &amp; Stack:</strong> When Vex casts a spell or enters Combat, you'll get a prompt if you have a playable Instant!</li>
+            <li><strong>Deploy:</strong> Champions and Pillars deploy on empty hexes within 2 hexes of your Citadel. New Champions are <strong>Unsettled</strong> until next turn unless they have <strong>Swift</strong>.</li>
+            <li><strong>Move &amp; Lock-In:</strong> Most Champions move 2 hexes. Ground units stop when stepping adjacent to an enemy (<strong>Lock-In</strong>). <strong>Soar</strong> flies over units; <strong>Blink</strong> teleports directly to any empty hex in range. Moving 2 hexes grants <strong>Charge (2+ to hit!)</strong>.</li>
+            <li><strong>Combat &amp; Blockers:</strong> Attackers declare targets first, then the defender assigns blockers (adjacent, or within 2 hexes if <strong>Volley</strong>). Only <strong>Soar</strong>, <strong>Snare</strong>, or Citadel Garrison defenders can block a Soar attacker.</li>
+            <li><strong>Combat Dice (d6):</strong> Roll dice equal to <strong>Might</strong>. Melee hits on <strong>3+</strong> (<strong>2+</strong> on Charge). <strong>Volley</strong> (range 2) hits on <strong>4+</strong> with no counter-strike. <strong>Every 6 is a Shatter for 2 dmg!</strong></li>
+            <li><strong>The Weave:</strong> Cast <strong>Surges</strong> any time—even on Vex's turn—to respond on The Weave (last-in, first-out).</li>
+            <li><strong>Key Keywords:</strong> <strong>Quickstrike</strong> (strikes first), <strong>Leech</strong> (heals Citadel), <strong>Bane</strong> (any damage fells), <strong>Overrun</strong> (excess damage hits Citadel), <strong>Sentinel</strong> (doesn't spend to attack), <strong>Aegis</strong> (untargetable by enemy spells), <strong>Shove</strong> (pushes surviving target 1 hex away), <strong>Sparkweaver</strong> (+1 Spark each turn).</li>
           </ul>
         </div>
       </div>
@@ -232,7 +233,7 @@
       <div class="splash-card">
         <div class="splash-hex" aria-hidden="true">⬡</div>
         <h1 id="splash-title" class="splash-title">Hex<span>Magic</span></h1>
-        <p class="splash-tag">Magic meets the battlefield · Play vs Vex</p>
+        <p class="splash-tag">Shardreach · 5 Original Orders · Play vs Vex</p>
         <button id="splash-start" class="splash-btn splash-start" type="button">▶ Start Game</button>
         <button id="splash-tutorial" class="splash-btn splash-how" type="button">📖 How to Play</button>
         <p class="splash-foot">Playtest build</p>

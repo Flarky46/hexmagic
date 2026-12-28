@@ -1,5 +1,5 @@
 // HexMagic UI & Game Loop Controller (Play vs Vex)
-import { buildPreconDeck, fetchScryfallCard, getCachedImage, importDeckInput } from "./cards.js";
+import { PRESET_DECKS, DEFAULT_P1_DECK, DEFAULT_P2_DECK, FACTIONS, buildDeckFromList, getCachedImage, getCardTypeLabel, formatKeywords } from "./cards.js";
 import { HexMagicEngine, LEYLINES } from "./engine.js";
 import { HexScene3D, hexToWorld } from "./scene3d.js";
 import { gameAudio } from "./audio.js";
@@ -16,8 +16,8 @@ let undoStack = [];
 let waitingForInstantResponse = null; // null | { kind: "stack" | "before_combat" }
 let blockSel = null; // { kind: "blocker" | "attacker", id } during the declare-blockers step
 
-let currentDeck1 = buildPreconDeck("Gruul Aggro");
-let currentDeck2 = buildPreconDeck("Azorius Control");
+let currentDeck1 = buildDeckFromList(PRESET_DECKS[DEFAULT_P1_DECK]);
+let currentDeck2 = buildDeckFromList(PRESET_DECKS[DEFAULT_P2_DECK]);
 let currentMode = "ai";
 
 const $ = (id) => document.getElementById(id);
@@ -101,11 +101,11 @@ function computeHighlights() {
   // 1. Card selected in hand -> highlight valid targets
   if (selectedHandIdx !== null) {
     const card = engine.players[viewer].hand[selectedHandIdx];
-    if (card && card.type !== "land") {
+    if (card && card.type !== "conduit") {
       const targets = engine.getValidSpellTargets(viewer, card);
       for (const t of targets) {
         if (t.c != null) {
-          const mode = (card.type === "creature" || card.type === "planeswalker" || card.type === "artifact" || (card.type === "enchantment" && card.effect === "anthem"))
+          const mode = (card.type === "champion" || card.type === "pillar")
             ? "deploy" : "spell";
           hl[`${t.c},${t.r}`] = mode;
         }
@@ -210,14 +210,14 @@ function computeAutoHint() {
     if (waitingForInstantResponse.kind === "stack" && engine.stack.length > 0) {
       const top = engine.stack[engine.stack.length - 1];
       return {
-        text: `⚡ ${engine.players[top.caster].name} cast ${top.card.name}! Tap a glowing Instant to respond, or let it resolve.`,
+        text: `⚡ ${engine.players[top.caster].name} cast ${top.card.name}! Tap a glowing Surge to respond, or let it resolve.`,
         urgent: true,
         actions: [{ label: "✓ Let Resolve", cls: "btn-accent", onClick: passInstantResponse }],
       };
     }
     if (waitingForInstantResponse.kind === "before_combat") {
       return {
-        text: "⚡ Vex is entering Combat! Tap a glowing Instant to respond, or continue.",
+        text: "⚡ Vex is entering Combat! Tap a glowing Surge to respond, or continue.",
         urgent: true,
         actions: [{ label: "✓ Continue", cls: "btn-accent", onClick: passInstantResponse }],
       };
@@ -256,9 +256,9 @@ function computeAutoHint() {
           cls: "btn-accent",
           onClick: () => confirmInstantOrSelfSpell(viewer, selectedHandIdx),
         });
-        return { text: `Ready to cast ${card.name} (${card.cmc} mana).`, actions };
+        return { text: `Ready to cast ${card.name} (${card.cmc} Spark).`, actions };
       }
-      const verb = (card.type === "creature" || card.type === "planeswalker" || card.type === "artifact") ? "deploy" : "target";
+      const verb = (card.type === "champion" || card.type === "pillar") ? "deploy" : "target";
       return { text: `Tap a glowing hex on the board to ${verb} ${card.name}.`, actions };
     }
   }
@@ -273,7 +273,7 @@ function computeAutoHint() {
   if (engine.stack.length > 0) {
     const top = engine.stack[engine.stack.length - 1];
     return {
-      text: `⚡ ${top.card.name} is on the Stack.`,
+      text: `⚡ ${top.card.name} is on The Weave.`,
       actions: [{ label: "Resolve", cls: "btn-accent", onClick: resolveStackClick }],
     };
   }
@@ -281,9 +281,9 @@ function computeAutoHint() {
   // Priority 5: Clear guided phase hints for Player 1
   if (engine.phase === "MAIN1" || engine.phase === "MAIN2") {
     const p = engine.players[viewer];
-    const hasLand = !p.landPlayedThisTurn && p.hand.some(c => c.type === "land");
-    if (hasLand) return { text: "Tap a glowing Land in your hand to play it, then cast spells or advance." };
-    const canCast = p.hand.some(c => c.type !== "land" && c.cmc <= p.mana && engine.getValidSpellTargets(viewer, c).length > 0);
+    const hasLand = !p.landPlayedThisTurn && p.hand.some(c => c.type === "conduit");
+    if (hasLand) return { text: "Tap a glowing Conduit in your hand to play it, then cast spells or advance." };
+    const canCast = p.hand.some(c => c.type !== "conduit" && c.cmc <= p.mana && engine.getValidSpellTargets(viewer, c).length > 0);
     if (canCast) return { text: "Tap a glowing card in your hand to cast it, or advance to the next phase." };
     return { text: engine.phase === "MAIN1" ? "Tap Move → to move your units." : "Tap End Turn → to pass to Vex." };
   }
@@ -369,8 +369,8 @@ function observeSounds() {
   const lines = newLogLines(sndPrev.log, log);
   sndPrev.log = log;
   for (const l of lines) {
-    if (/ played .+ \(\d+ lands\)\.$/.test(l)) gameAudio.play("land");
-    else if (/ cast .+ on the Stack!$/.test(l)) gameAudio.play("cast");
+    if (/ played .+ \(\d+ Conduits\)\.$/.test(l)) gameAudio.play("land");
+    else if (/ cast .+ onto The Weave!$/.test(l)) gameAudio.play("cast");
     else if (/ deployed at /.test(l)) gameAudio.play("deploy");
     else if (/ countered /.test(l)) gameAudio.play("counter");
     else if (/ resolved as a 3D /.test(l) || / got \+/.test(l) || / enchanted /.test(l) || / was Pacified!$/.test(l)) gameAudio.play("spellResolve");
@@ -437,7 +437,7 @@ function render() {
   } else {
     nextBtn.disabled = engine.winner !== null;
     const labels = { MAIN1: "Move →", MOVE: "Combat →", COMBAT: "Main 2 →", MAIN2: "End Turn →" };
-    nextBtn.textContent = engine.stack.length > 0 ? "Resolve Stack" : (labels[engine.phase] || "Next →");
+    nextBtn.textContent = engine.stack.length > 0 ? "Resolve Weave" : (labels[engine.phase] || "Next →");
   }
 
   // Stack panel
@@ -471,7 +471,7 @@ function render() {
     $("victory-title").textContent = engine.mode === "ai"
       ? (engine.winner === 0 ? "🏆 You Beat Vex!" : "🤖 Vex Wins!")
       : `🏆 ${winP.name} Wins!`;
-    $("victory-sub").textContent = `Match finished on Turn ${engine.turn}. Your Tower: ${Math.max(0, p1.hp)} HP · ${p2.name}'s Tower: ${Math.max(0, p2.hp)} HP.`;
+    $("victory-sub").textContent = `Match finished on Turn ${engine.turn}. Your Citadel: ${Math.max(0, p1.hp)} HP · ${p2.name}'s Citadel: ${Math.max(0, p2.hp)} HP.`;
     if (diceTrayBusy()) pendingVictory = true;
     else $("victory-modal").classList.remove("hidden");
   }
@@ -480,11 +480,11 @@ function render() {
 function isCardPlayableNow(playerIdx, card) {
   if (engine.winner !== null) return false;
   const p = engine.players[playerIdx];
-  if (card.type === "land") {
+  if (card.type === "conduit") {
     return playerIdx === engine.activePlayer && (engine.phase === "MAIN1" || engine.phase === "MAIN2") && !p.landPlayedThisTurn && engine.stack.length === 0;
   }
   if (p.mana < card.cmc) return false;
-  const isInstant = card.type === "instant" || (card.keywords || []).includes("flash");
+  const isInstant = card.type === "surge" || (card.keywords || []).includes("flash");
   if (!isInstant) {
     if (playerIdx !== engine.activePlayer) return false;
     if (engine.phase !== "MAIN1" && engine.phase !== "MAIN2") return false;
@@ -497,7 +497,7 @@ function renderHand() {
   const viewer = getViewingPlayer();
   const p = engine.players[viewer];
   const n = p.hand.length;
-  $("hand-title").innerHTML = `<span class="hand-badge">${n}</span> ${viewer === 0 && engine.mode === "ai" ? "Hand" : p.name + "'s Hand"} · <strong>Mana: ${p.mana}</strong>`;
+  $("hand-title").innerHTML = `<span class="hand-badge">${n}</span> ${viewer === 0 && engine.mode === "ai" ? "Hand" : p.name + "'s Hand"} · <strong>Spark: ${p.mana}</strong>`;
 
   const wrap = $("hand-cards");
   wrap.innerHTML = "";
@@ -508,7 +508,7 @@ function renderHand() {
   p.hand.forEach((card, idx) => {
     const playable = isCardPlayableNow(viewer, card);
     const tile = document.createElement("div");
-    const isInstantHighlight = playable && waitingForInstantResponse && card.type === "instant";
+    const isInstantHighlight = playable && waitingForInstantResponse && card.type === "surge";
     const isRaised = selectedHandIdx === idx || previewHandIdx === idx;
     tile.className = "card-tile"
       + (isInstantHighlight ? " instant-ready" : (playable ? " playable" : " unplayable"))
@@ -520,9 +520,11 @@ function renderHand() {
     tile.style.setProperty("--fan-rot", rot.toFixed(2) + "deg");
     tile.style.setProperty("--fan-y", arcY.toFixed(1) + "px");
     tile.style.zIndex = isRaised ? String(50 + idx) : String(idx + 1);
+    const fInfo = FACTIONS[card.faction];
+    if (fInfo) tile.style.setProperty("--faction-color", fInfo.color);
 
     const imgUrl = getCachedImage(card.name);
-    const ptHtml = card.type === "creature"
+    const ptHtml = card.type === "champion"
       ? `<span class="card-pt">${card.power}/${card.toughness}</span>`
       : (card.type === "planeswalker" ? `<span class="card-pt">PW ${card.loyalty || card.toughness}</span>` : "");
 
@@ -530,10 +532,10 @@ function renderHand() {
       ${imgUrl ? `<img class="card-bg" src="${imgUrl}" alt="" />` : ""}
       <div class="card-top">
         <span class="card-name">${card.name}</span>
-        ${card.type !== "land" ? `<span class="card-cmc">${card.cmc}</span>` : ""}
+        ${card.type !== "conduit" ? `<span class="card-cmc">${card.cmc}</span>` : ""}
       </div>
       <div class="card-foot">
-        <span class="card-type">${card.type}</span>
+        <span class="card-type">${getCardTypeLabel(card.type)}</span>
         ${ptHtml}
       </div>
     `;
@@ -574,16 +576,16 @@ function unplayableReason(viewer, card) {
   if (engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse) {
     return "Wait for your turn";
   }
-  if (card.type === "land") {
+  if (card.type === "conduit") {
     if (engine.phase !== "MAIN1" && engine.phase !== "MAIN2") return "Main Phase only";
-    if (p.landPlayedThisTurn) return "Already played a land";
-    if (engine.stack.length > 0) return "Resolve stack first";
+    if (p.landPlayedThisTurn) return "Already played a Conduit";
+    if (engine.stack.length > 0) return "Resolve The Weave first";
     return "Not playable now";
   }
-  if (p.mana < card.cmc) return `Need ${card.cmc} mana (have ${p.mana})`;
-  const isInstant = card.type === "instant" || (card.keywords || []).includes("flash");
+  if (p.mana < card.cmc) return `Need ${card.cmc} Spark (have ${p.mana})`;
+  const isInstant = card.type === "surge" || (card.keywords || []).includes("flash");
   if (!isInstant && engine.phase !== "MAIN1" && engine.phase !== "MAIN2") return "Main Phase only";
-  if (!isInstant && engine.stack.length > 0) return "Resolve stack first";
+  if (!isInstant && engine.stack.length > 0) return "Resolve The Weave first";
   return "No valid targets";
 }
 
@@ -597,13 +599,17 @@ function showCardPreview(card, idx) {
     ? `<img class="cp-art" src="${img}" alt="${escapeHtml(card.name)}" />`
     : `<div class="cp-art-fallback">${escapeHtml(card.name)}</div>`;
   $("cp-name").textContent = card.name;
-  $("cp-cmc").textContent = card.type === "land" ? "LAND" : String(card.cmc);
-  const stats = card.type === "creature"
-    ? ` · ${card.power}/${card.toughness}`
-    : (card.type === "planeswalker" ? ` · Loyalty ${card.loyalty || card.toughness}` : "");
-  const kws = (card.keywords || []).length ? ` · ${card.keywords.join(", ")}` : "";
-  $("cp-sub").textContent = `${card.type.toUpperCase()}${stats}${kws}`;
-  $("cp-text").textContent = card.text || (card.type === "land" ? "Tap to add 1 mana to your pool each turn." : "");
+  $("cp-cmc").textContent = card.type === "conduit" ? "CONDUIT" : String(card.cmc);
+  const fInfo = FACTIONS[card.faction];
+  const cpCard = document.querySelector("#card-preview .cp-card");
+  if (cpCard && fInfo) cpCard.style.borderColor = fInfo.color;
+  const stats = card.type === "champion"
+    ? ` · ${card.power}/${card.toughness} · Mv ${card.move ?? 2}${(card.range || 1) > 1 ? " · Rng " + card.range : ""}`
+    : "";
+  const kws = (card.keywords || []).length ? ` · ${formatKeywords(card.keywords)}` : "";
+  $("cp-sub").textContent = `${fInfo ? fInfo.emblem + " " + card.faction + " · " : ""}${getCardTypeLabel(card.type).toUpperCase()}${stats}${kws}`;
+  const flavorHtml = card.flavor ? `<div class="cp-flavor">“${escapeHtml(card.flavor)}”</div>` : "";
+  $("cp-text").innerHTML = escapeHtml(card.text || "") + flavorHtml;
 
   const acts = $("cp-actions");
   acts.innerHTML = "";
@@ -614,10 +620,10 @@ function showCardPreview(card, idx) {
     playBtn.id = "cp-btn-play";
     playBtn.className = "btn-primary cp-play-btn";
     playBtn.type = "button";
-    playBtn.textContent = card.type === "land" ? "▶ Play Land" : (card.type === "creature" ? "▶ Deploy Creature" : "▶ Cast Spell");
+    playBtn.textContent = card.type === "conduit" ? "▶ Play Conduit" : (card.type === "champion" ? "▶ Deploy Champion" : (card.type === "pillar" ? "▶ Erect Pillar" : "▶ Cast " + getCardTypeLabel(card.type)));
     playBtn.onclick = () => {
       closeCardPreview();
-      if (card.type === "land") {
+      if (card.type === "conduit") {
         pushUndo();
         const res = engine.playLand(viewer, idx);
         if (res.ok) {
@@ -969,7 +975,7 @@ function showInspectorForCard(card, handIdx = null) {
       setInspectorVisible(false);
     };
     acts.appendChild(castBtn);
-  } else if (canPlay && card.type === "land") {
+  } else if (canPlay && card.type === "conduit") {
     const playBtn = document.createElement("button");
     playBtn.className = "btn-primary btn-strip-act";
     playBtn.type = "button";
@@ -1005,8 +1011,8 @@ function showInspectorForUnit(u) {
   $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${u.card.name}" />` : "";
   const p = engine.getUnitPower(u), t = engine.getUnitToughness(u);
   const status = [
-    u.sick ? "Summoning Sick" : "Ready",
-    u.tapped ? "Tapped" : null,
+    u.sick ? "Unsettled" : "Ready",
+    u.tapped ? "Spent" : null,
     u.pacified ? "Pacified" : null,
     u.movedDist >= 2 ? "CHARGED (2+)" : null,
   ].filter(Boolean).join(" · ");
@@ -1014,12 +1020,12 @@ function showInspectorForUnit(u) {
   $("insp-meta").innerHTML = `
     <strong>${u.card.name}</strong> <span class="insp-sub">(${engine.players[u.owner].name})</span><br/>
     ${u.isCombatant ? `<strong>${p}/${t - u.damage}</strong> · Move ${u.moveLeft}/${u.move} · Range ${u.range} · ` : ""}<em>${status}</em>
-    ${onLey ? '<br/><span class="insp-ley">💎 Holding Leyline (+1 mana at turn start)</span>' : ""}
+    ${onLey ? '<br/><span class="insp-ley">💎 Holding Wellspring (+1 Spark at turn start)</span>' : ""}
   `;
 
   const acts = $("insp-actions");
   acts.innerHTML = "";
-  if (u.owner === engine.activePlayer && (engine.mode !== "ai" || u.owner === 0) && !u.sick && !u.tapped && !u.pacified && u.keywords.includes("mana_dork") && (engine.phase === "MAIN1" || engine.phase === "MAIN2")) {
+  if (u.owner === engine.activePlayer && (engine.mode !== "ai" || u.owner === 0) && !u.sick && !u.tapped && !u.pacified && false /* Sparkweaver auto-grants +1 Spark at turn start */ && (engine.phase === "MAIN1" || engine.phase === "MAIN2")) {
     const btn = document.createElement("button");
     btn.className = "btn-accent btn-strip-act";
     btn.type = "button";
@@ -1043,11 +1049,11 @@ function showInspectorForUnit(u) {
 
 function showInspectorForLeyline(c, r) {
   const occ = engine.units.find(u => u.isCombatant && u.c === c && u.r === r);
-  const who = occ ? `Controlled by ${engine.players[occ.owner].name} (+1 mana at turn start)` : "Uncontrolled — move a creature here to claim it!";
+  const who = occ ? `Controlled by ${engine.players[occ.owner].name} (+1 Spark at turn start)` : "Uncontrolled — move a Champion here to claim it!";
   $("insp-img-wrap").innerHTML = '<div class="insp-ley-icon">💎</div>';
   $("insp-meta").innerHTML = `
-    <strong>💎 Leyline (Mana Well)</strong><br/>
-    Stand a creature here at the start of your turn for <strong>+1 extra mana</strong> (+2 for both).<br/>
+    <strong>💎 Wellspring (Spark Well)</strong><br/>
+    Stand a Champion here at the start of your turn for <strong>+1 bonus Spark</strong> (+2 for both).<br/>
     <span class="insp-ley">${who}</span>
   `;
   const acts = $("insp-actions");
@@ -1081,7 +1087,7 @@ function diceFacesHtml(r, settled) {
   return r.dice.map((d) => {
     const face = settled ? d.val : 1 + Math.floor(Math.random() * 6);
     const cls = settled ? (d.crit ? "crit" : d.hit ? "hit" : "miss") : "rolling";
-    const label = settled ? (d.crit ? "CRIT" : d.hit ? "HIT" : "MISS") : "&nbsp;";
+    const label = settled ? (d.crit ? "SHATTER" : d.hit ? "HIT" : "MISS") : "&nbsp;";
     return '<span class="die-wrap"><span class="die ' + cls + '"><span class="pips">' + dicePipHtml(face) + '</span><b>' + face + '</b></span><span class="die-label ' + (settled ? cls : "") + '">' + label + '</span></span>';
   }).join("");
 }
@@ -1090,7 +1096,7 @@ function battlePillsHtml(r) {
   if (!r || !r.dice || r.dice.length === 0) return "";
   return r.dice.map((d) => {
     const cls = d.crit ? "crit" : (d.hit ? "hit" : "miss");
-    const tag = d.crit ? "CRIT" : (d.hit ? "HIT" : "MISS");
+    const tag = d.crit ? "SHATTER" : (d.hit ? "HIT" : "MISS");
     return '<span class="b-pill ' + cls + '"><strong>' + d.val + '</strong> ' + tag + '</span>';
   }).join("");
 }
@@ -1106,7 +1112,7 @@ function resultWords(r) {
   if (n === 0) return "No dice (0 Power)";
   const hits = r.hits || 0;
   let t = hits + " of " + n + " hit · <strong>" + r.dmg + " damage</strong>";
-  if (r.crits) t += " · " + r.crits + " crit" + (r.crits > 1 ? "s" : "") + " (6 = 2 dmg)";
+  if (r.crits) t += " · " + r.crits + " Shatter" + (r.crits > 1 ? "s" : "") + " (6 = 2 dmg)";
   if (r.lethal) t += " · ☠ Deathtouch!";
   return t;
 }
@@ -1214,11 +1220,11 @@ function playNextDice() {
     bhud.classList.toggle("ai-roll", roll.attackerOwner === 1);
 
     const attBadge = roll.charged ? "CHARGE 2+" : (roll.isRanged ? "RANGED 4+" : "ATTACK");
-    const defBadge = roll.blocked ? "🛡 BLOCKED" : (roll.targetKind === "tower" ? "TOWER" : "DEFENDER");
+    const defBadge = roll.blocked ? "🛡 BLOCKED" : (roll.targetKind === "tower" ? "CITADEL" : "DEFENDER");
     renderBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, roll.attackerHpBefore ?? 1, roll.attackerMaxHp ?? 1, attBadge);
     renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpBefore ?? 20, roll.targetMaxHp ?? 20, defBadge);
 
-    $("battle-thresh").textContent = roll.attackerName + " → " + roll.targetName + " · " + thresholdWords(roll) + " · 6 = Crit (2 dmg)";
+    $("battle-thresh").textContent = roll.attackerName + " → " + roll.targetName + " · " + thresholdWords(roll) + " · 6 = Shatter (2 dmg)";
     $("battle-result").textContent = roll.attackerName + " attacks " + roll.targetName;
     $("battle-pills").innerHTML = "";
     const skipBtn = $("btn-battle-skip");
@@ -1441,7 +1447,7 @@ function skipDiceToResult(a) {
       scene3d.skipBattleDice();
     }
     const attBadge = roll.charged ? "CHARGE 2+" : (roll.isRanged ? "RANGED 4+" : "ATTACK");
-    const defBadge = roll.blocked ? "🛡 BLOCKED" : (roll.targetKind === "tower" ? "TOWER" : "DEFENDER");
+    const defBadge = roll.blocked ? "🛡 BLOCKED" : (roll.targetKind === "tower" ? "CITADEL" : "DEFENDER");
     renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpAfter ?? 0, roll.targetMaxHp ?? 20, defBadge);
     if (roll.counterRoll) {
       renderBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, roll.attackerHpAfter ?? 0, roll.attackerMaxHp ?? 1, attBadge);
@@ -1768,48 +1774,21 @@ window.addEventListener("DOMContentLoaded", () => {
     btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
   });
 
-  $("btn-start-decks").addEventListener("click", async () => {
-    const status = $("import-status");
-    const btn = $("btn-start-decks");
-    btn.disabled = true;
-    status.classList.remove("err");
-    try {
-      const p1Txt = $("txt-p1-import").value.trim();
-      const p2Txt = $("txt-p2-import").value.trim();
-      currentMode = $("sel-mode").value;
+  const syncDeckDesc = () => {
+    const f1 = Object.values(FACTIONS).find(f => f.deckName === $("sel-p1-deck").value);
+    const f2 = Object.values(FACTIONS).find(f => f.deckName === $("sel-p2-deck").value);
+    if ($("p1-deck-desc") && f1) $("p1-deck-desc").textContent = f1.tagline;
+    if ($("p2-deck-desc") && f2) $("p2-deck-desc").textContent = f2.tagline;
+  };
+  $("sel-p1-deck").addEventListener("change", syncDeckDesc);
+  $("sel-p2-deck").addEventListener("change", syncDeckDesc);
 
-      if (p1Txt) {
-        currentDeck1 = await importDeckInput(p1Txt, (i, n, name) => {
-          status.textContent = `Importing Your Deck (${i}/${n}): ${name}...`;
-        });
-      } else {
-        currentDeck1 = buildPreconDeck($("sel-p1-deck").value);
-      }
-
-      if (p2Txt) {
-        currentDeck2 = await importDeckInput(p2Txt, (i, n, name) => {
-          status.textContent = `Importing Vex's Deck (${i}/${n}): ${name}...`;
-        });
-      } else {
-        currentDeck2 = buildPreconDeck($("sel-p2-deck").value);
-      }
-
-      if (!currentDeck1 || currentDeck1.length < 7 || !currentDeck2 || currentDeck2.length < 7) {
-        status.classList.add("err");
-        status.textContent = "Each deck needs at least 7 cards.";
-        btn.disabled = false;
-        return;
-      }
-
-      status.textContent = "";
-      $("deck-modal").classList.add("hidden");
-      initGame(currentDeck1, currentDeck2, currentMode);
-    } catch (e) {
-      status.classList.add("err");
-      status.textContent = e.message || "Import failed.";
-    } finally {
-      btn.disabled = false;
-    }
+  $("btn-start-decks").addEventListener("click", () => {
+    currentMode = $("sel-mode").value;
+    currentDeck1 = buildDeckFromList(PRESET_DECKS[$("sel-p1-deck").value] || PRESET_DECKS[DEFAULT_P1_DECK]);
+    currentDeck2 = buildDeckFromList(PRESET_DECKS[$("sel-p2-deck").value] || PRESET_DECKS[DEFAULT_P2_DECK]);
+    $("deck-modal").classList.add("hidden");
+    initGame(currentDeck1, currentDeck2, currentMode);
   });
 
   initGame(currentDeck1, currentDeck2, currentMode);

@@ -1,7 +1,7 @@
 // HexMagic 3D Tabletop Renderer (Three.js)
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { COLS, ROWS, P1_TOWER, P2_TOWER, LEYLINES, hexDist } from "./engine.js";
+import { COLS, ROWS, P1_TOWER, P2_TOWER, LEYLINES, hexDist, inBoard } from "./engine.js";
 import { buildFigure } from "./models.js";
 import { gameAudio } from "./audio.js";
 
@@ -11,8 +11,8 @@ const HEX_H = 0.24;
 export function hexToWorld(c, r) {
   const x = HEX_RADIUS * 1.54 * c;
   const z = HEX_RADIUS * Math.sqrt(3) * 1.03 * (r + 0.5 * (c & 1));
-  const centerX = HEX_RADIUS * 1.54 * ((COLS - 1) / 2);
-  const centerZ = HEX_RADIUS * Math.sqrt(3) * 1.03 * ((ROWS - 1) / 2 + 0.25);
+  const centerX = HEX_RADIUS * 1.54 * 3;
+  const centerZ = HEX_RADIUS * Math.sqrt(3) * 1.03 * (3 + 0.5); // centre hex (3,3), odd column
   return new THREE.Vector3(x - centerX, 0, z - centerZ);
 }
 
@@ -46,14 +46,67 @@ function makeTextSprite(text, bgColor = "#0f172a", borderColor = "#94a3b8", text
   return sp;
 }
 
+function shadeHex(hex, f) {
+  const r = Math.min(255, Math.round(((hex >> 16) & 255) * f));
+  const g = Math.min(255, Math.round(((hex >> 8) & 255) * f));
+  const b = Math.min(255, Math.round((hex & 255) * f));
+  return (r << 16) | (g << 8) | b;
+}
+
+function makeGrassTexture(seed = 1) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+  let n = seed * 9973 + 17;
+  const rnd = () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
+  ctx.fillStyle = "#6fad45";
+  ctx.fillRect(0, 0, 128, 128);
+  for (let i = 0; i < 900; i++) {
+    const x = rnd() * 128, y = rnd() * 128;
+    const g = 120 + Math.floor(rnd() * 80);
+    ctx.fillStyle = `rgba(${40 + Math.floor(rnd() * 40)}, ${g}, ${30 + Math.floor(rnd() * 30)}, ${0.25 + rnd() * 0.45})`;
+    ctx.fillRect(x, y, 1 + rnd() * 2, 2 + rnd() * 4);
+  }
+  for (let i = 0; i < 18; i++) {
+    ctx.fillStyle = rnd() > 0.5 ? "rgba(244, 214, 90, 0.75)" : "rgba(236, 240, 220, 0.7)";
+    ctx.beginPath();
+    ctx.arc(rnd() * 128, rnd() * 128, 1.1, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function makeSkyTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 16;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+  const g = ctx.createLinearGradient(0, 0, 0, 256);
+  g.addColorStop(0, "#7eb6e6");
+  g.addColorStop(0.45, "#b7d7ef");
+  g.addColorStop(0.72, "#e7efc8");
+  g.addColorStop(1, "#c5d89a");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 16, 256);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 export class HexScene3D {
   constructor(container, onHexClick) {
     this.container = container;
     this.onHexClick = onHexClick;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x0b1020);
-    this.scene.fog = new THREE.FogExp2(0x0b1020, 0.011);
+    this.scene.background = makeSkyTexture();
+    this.scene.fog = new THREE.Fog(0xc9ddb0, 28, 62);
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 600;
@@ -76,7 +129,7 @@ export class HexScene3D {
     this.resetCamera();
 
     // Lighting
-    const hemi = new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.15);
+    const hemi = new THREE.HemisphereLight(0xe8f4ff, 0x6b8f3a, 1.25);
     this.scene.add(hemi);
 
     const key = new THREE.DirectionalLight(0xfff7ed, 1.45);
@@ -91,13 +144,13 @@ export class HexScene3D {
     key.shadow.camera.bottom = -12;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0x60a5fa, 0.6);
+    const rim = new THREE.DirectionalLight(0xffe7b0, 0.45);
     rim.position.set(-10, 10, -8);
     this.scene.add(rim);
 
-    // Tabletop surface
+    // Tabletop grass plains surface
     const tableGeo = new THREE.PlaneGeometry(46, 36);
-    const tableMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.9, metalness: 0.1 });
+    const tableMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(7), color: 0xffffff, roughness: 0.95, metalness: 0.0 });
     const table = new THREE.Mesh(tableGeo, tableMat);
     table.rotation.x = -Math.PI / 2;
     table.position.y = -0.18;
@@ -131,6 +184,7 @@ export class HexScene3D {
     this.animatedStack = [];
 
     this.buildBoard();
+    this.buildScenery();
     this.buildTowers();
     this.setupPointer();
 
@@ -153,47 +207,46 @@ export class HexScene3D {
     const isPortrait = aspect < 0.92;
 
     if (isPortrait) {
-      // Portrait phone view: P1 Tower (blue) at BOTTOM closest to your hand, Gameboy Tower (red) at TOP!
-      // Horizontal axis is Z (board width ~10.0), vertical axis is X (board length ~11.4 + towers).
+      // Portrait phone view: P1 Tower (3,0, blue) at BOTTOM, Gameboy Tower (3,6, red) at TOP,
+      // Leylines mirrored left & right, flat-top hex tiles. Look along +Z from -Z.
       const fov = 44;
       this.camera.fov = fov;
       this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
 
       const tanHalfFov = Math.tan((fov * Math.PI) / 360);
-      const halfZ = 5.45; // Z half-span with comfortable side margin
-      const distForWidth = halfZ / (tanHalfFov * aspect);
+      const halfX = 5.45;
+      const distForWidth = halfX / (tanHalfFov * aspect);
       const distForHeight = 10.5 / tanHalfFov;
-      const dist = Math.max(distForWidth, distForHeight, 22);
+      const dist = Math.max(distForWidth, distForHeight, 22) * 1.2;
 
-      // Slight vertical offset so board sits centered in the open window between top HUD and bottom hand drawer
-      const targetX = -0.35;
-      const elev = 1.06; // ~61 degrees above horizon for clear hex picking + 3D silhouette
+      const targetZ = 0.0;
+      const elev = 1.06;
       this.camera.position.set(
-        targetX - Math.cos(elev) * dist,
+        0,
         Math.sin(elev) * dist,
-        0
+        targetZ - Math.cos(elev) * dist
       );
-      this.controls.target.set(targetX, 0.2, 0);
+      this.controls.target.set(0, 0.2, targetZ);
     } else {
-      // Landscape / Desktop view: P1 Tower left, Gameboy Tower right
+      // Landscape / Desktop view: same north-south orientation (You bottom, Gameboy top)
       const fov = 42;
       this.camera.fov = fov;
       this.camera.aspect = aspect;
       this.camera.updateProjectionMatrix();
 
       const tanHalfFov = Math.tan((fov * Math.PI) / 360);
-      const halfX = 6.2; // Full width including both towers + HP badges
+      const halfX = 6.4;
       const distForWidth = halfX / (tanHalfFov * aspect);
-      const distForHeight = 6.4 / tanHalfFov;
-      const dist = Math.max(distForWidth, distForHeight, 14.5);
+      const distForHeight = 10.2 / tanHalfFov;
+      const dist = Math.max(distForWidth, distForHeight, 22.0);
 
-      const elev = 0.86; // ~49 degrees
-      const targetZ = 0.55; // shift slightly up so bottom hand drawer doesn't cover row 5
+      const elev = 0.98;
+      const targetZ = -0.35; // keep both towers clear of top toolbar/hint and bottom hand drawer
       this.camera.position.set(
         0,
         Math.sin(elev) * dist,
-        targetZ + Math.cos(elev) * dist
+        targetZ - Math.cos(elev) * dist
       );
       this.controls.target.set(0, 0.2, targetZ);
     }
@@ -211,27 +264,32 @@ export class HexScene3D {
 
     for (let c = 0; c < COLS; c++) {
       for (let r = 0; r < ROWS; r++) {
+        if (!inBoard(c, r)) continue;
         const pos = hexToWorld(c, r);
         const isLey = LEYLINES.some(l => l.c === c && l.r === r);
         const d1 = hexDist({ c, r }, P1_TOWER);
         const d2 = hexDist({ c, r }, P2_TOWER);
 
-        let baseColor = 0x1e293b;
-        if (d1 <= 2) baseColor = 0x172554;
-        else if (d2 <= 2) baseColor = 0x3b1219;
-        if (isLey) baseColor = 0x115e59;
+        let baseColor = 0x7cb342;
+        if (d1 <= 2) baseColor = 0x6aa84f;
+        else if (d2 <= 2) baseColor = 0x8fbc5a;
+        if ((c + r) % 2 === 0) baseColor = shadeHex(baseColor, 0.92);
+        if (isLey) baseColor = 0x3f9a78;
 
-        const mat = new THREE.MeshStandardMaterial({
+        const topMat = new THREE.MeshStandardMaterial({
+          map: makeGrassTexture(c * 13 + r * 7 + 3),
           color: baseColor,
-          roughness: 0.7,
-          metalness: 0.15,
+          roughness: 0.92,
+          metalness: 0.0,
           emissive: new THREE.Color(0x000000),
           emissiveIntensity: 0.45,
         });
+        const sideMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2a, roughness: 0.95, metalness: 0.0 });
+        const mat = [sideMat, topMat, sideMat];
         const mesh = new THREE.Mesh(hexGeo, mat);
         mesh.position.set(pos.x, 0, pos.z);
         mesh.receiveShadow = true;
-        mesh.userData = { c, r, baseColor, isLey };
+        mesh.userData = { c, r, baseColor, isLey, topMat };
         this.scene.add(mesh);
         this.hexMeshes.set(`${c},${r}`, mesh);
         this.hexPickables.push(mesh);
@@ -244,6 +302,73 @@ export class HexScene3D {
         }
       }
     }
+  }
+
+  buildScenery() {
+    const group = new THREE.Group();
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+    const leafMats = [
+      new THREE.MeshStandardMaterial({ color: 0x2f6b32, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0x3d7a38, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0x245c2c, roughness: 0.85 }),
+    ];
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8d8a7a, roughness: 0.95 });
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x3f7d34, roughness: 0.9 });
+    const hillMat = new THREE.MeshStandardMaterial({ color: 0x6f9a48, roughness: 1 });
+
+    const tree = (x, z, scale, leaf) => {
+      const t = new THREE.Group();
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 0.7, 6), trunkMat);
+      trunk.position.y = 0.35;
+      trunk.castShadow = true;
+      t.add(trunk);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.35, 7), leafMats[leaf % 3]);
+      crown.position.y = 1.25;
+      crown.castShadow = true;
+      t.add(crown);
+      const crown2 = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.95, 7), leafMats[(leaf + 1) % 3]);
+      crown2.position.y = 1.85;
+      crown2.castShadow = true;
+      t.add(crown2);
+      t.position.set(x, -0.05, z);
+      t.scale.setScalar(scale);
+      group.add(t);
+    };
+    const rock = (x, z, s) => {
+      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38 * s, 0), rockMat);
+      m.position.set(x, 0.12 * s, z);
+      m.rotation.set(0.4, s, 0.2);
+      m.castShadow = true;
+      group.add(m);
+    };
+    const bush = (x, z, s) => {
+      const m = new THREE.Mesh(new THREE.SphereGeometry(0.38 * s, 7, 6), bushMat);
+      m.position.set(x, 0.22 * s, z);
+      m.scale.y = 0.7;
+      m.castShadow = true;
+      group.add(m);
+    };
+
+    // Ring of trees, rocks and bushes outside the playable hexes
+    const spots = [
+      [-7.4, -5.6, 1.15, 0], [-8.2, -2.4, 0.95, 1], [-7.8, 1.2, 1.25, 2], [-8.4, 4.4, 1.0, 0],
+      [-6.6, 6.6, 1.1, 1], [-3.2, 7.4, 0.9, 2], [0.4, 7.8, 1.2, 0], [3.6, 7.3, 1.0, 1],
+      [6.8, 6.4, 1.15, 2], [8.2, 3.6, 0.95, 0], [7.6, 0.2, 1.2, 1], [8.4, -3.2, 1.05, 2],
+      [7.2, -6.0, 1.1, 0], [3.8, -7.2, 0.95, 1], [0.2, -7.6, 1.2, 2], [-3.4, -7.0, 1.0, 0],
+    ];
+    spots.forEach(([x, z, sc, leaf]) => tree(x, z, sc, leaf));
+    [[-6.4, -4.2], [6.5, 4.8], [-6.8, 3.4], [6.2, -4.6], [-5.2, 6.2], [5.4, -6.4]].forEach(([x, z], i) => rock(x, z, 0.8 + (i % 3) * 0.25));
+    [[-6.0, 0.4], [6.1, -1.2], [-4.6, -6.2], [4.8, 6.4], [-7.2, -0.6], [7.0, 1.8]].forEach(([x, z], i) => bush(x, z, 0.85 + (i % 2) * 0.3));
+
+    // Distant hills
+    [[-16, -8, 5.5], [15, 6, 6.2], [-14, 10, 4.8], [13, -12, 5.2], [0, 16, 7]].forEach(([x, z, r]) => {
+      const hill = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), hillMat);
+      hill.position.set(x, -r * 0.62, z);
+      hill.scale.y = 0.45;
+      group.add(hill);
+    });
+
+    this.scene.add(group);
   }
 
   buildTowers() {
@@ -360,8 +485,9 @@ export class HexScene3D {
     // Desktop: figures face the enemy. Portrait phone: the camera looks along the board from the
     // player's side, so enemy-facing figures would show their backs; turn them toward the camera
     // (3/4 view) so faces, ears and snouts are readable.
-    if (this.isPortraitView()) model.rotation.y = -Math.PI / 6;
-    else model.rotation.y = unit.owner === 0 ? Math.PI / 2 : -Math.PI / 2;
+    // Camera looks along +Z from the -Z side (player 0 bottom, player 1 top):
+    // angle both teams 3/4 toward the camera so faces, weapons, and silhouettes stay readable.
+    model.rotation.y = unit.owner === 0 ? Math.PI * 0.84 : -Math.PI * 0.84;
     grp.add(model);
     const arch = fig.figure;
     if (fig.flyer && fig.wL && fig.wR) {
@@ -400,12 +526,12 @@ export class HexScene3D {
         : `${effPower}/${remT}${iconStr}`;
       const bg = unit.sick ? "#334155" : (unit.owner === 0 ? "#1d4ed8" : "#b91c1c");
       const border = unit.tapped ? "#64748b" : (unit.movedDist >= 2 ? "#facc15" : (canActNow ? "#4ade80" : (unit.owner === 0 ? "#93c5fd" : "#fca5a5")));
-      const sp = makeTextSprite(tag, bg, border, "#ffffff", 1.15);
-      sp.position.y = badgeY + (this.isPortraitView() ? 1.0 : 0.3);
+      const sp = makeTextSprite(tag, bg, border, "#ffffff", 0.72);
+      sp.position.set(0, 0.36, -0.32);
       grp.add(sp);
     } else {
-      const sp = makeTextSprite(unit.card.type === "artifact" ? "RELIC" : "SHRINE", "#422006", "#facc15", "#fef08a", 0.9);
-      sp.position.y = 1.55 + (this.isPortraitView() ? 0.8 : 0.2);
+      const sp = makeTextSprite(unit.card.type === "artifact" ? "RELIC" : "SHRINE", "#422006", "#facc15", "#fef08a", 0.66);
+      sp.position.set(0, 0.42, -0.32);
       grp.add(sp);
     }
 
@@ -424,12 +550,13 @@ export class HexScene3D {
     };
     for (const [key, mesh] of this.hexMeshes.entries()) {
       const mode = highlights[key];
+      const top = mesh.userData.topMat || mesh.material;
       if (mode && hlColors[mode]) {
-        mesh.material.emissive.setHex(hlColors[mode]);
-        mesh.material.emissiveIntensity = mode === "selected" ? 0.85 : 0.65;
+        top.emissive.setHex(hlColors[mode]);
+        top.emissiveIntensity = mode === "selected" ? 0.85 : 0.65;
       } else {
-        mesh.material.emissive.setHex(0x000000);
-        mesh.material.emissiveIntensity = 0;
+        top.emissive.setHex(0x000000);
+        top.emissiveIntensity = 0;
       }
     }
 

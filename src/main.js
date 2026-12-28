@@ -37,7 +37,7 @@ function performUndo() {
   selectedUnitId = null;
   const snap = undoStack.pop();
   engine.restore(snap);
-  $("inspector").classList.add("hidden");
+  setInspectorVisible(false);
   render();
 }
 
@@ -52,7 +52,7 @@ function initGame(deck1, deck2, mode) {
   resetDiceTray();
   pendingVictory = false;
   pendingEndSound = null;
-  $("inspector").classList.add("hidden");
+  setInspectorVisible(false);
   $("p1-name").textContent = mode === "ai" ? "You" : "Player 1";
   $("p2-name").textContent = mode === "ai" ? "Gameboy" : "Player 2";
   preloadVisibleImages();
@@ -288,16 +288,27 @@ function render() {
   $("p1-pill").classList.toggle("active-turn", engine.activePlayer === 0);
   $("p2-pill").classList.toggle("active-turn", engine.activePlayer === 1);
 
+  const p1Compact = $("p1-compact-name");
+  const p2Compact = $("p2-compact-name");
+  if (p1Compact) p1Compact.textContent = `${p1.name} · `;
+  if (p2Compact) p2Compact.textContent = `${p2.name} · `;
+
   const turnWho = engine.mode === "ai"
     ? (engine.activePlayer === 0 ? "Your Turn" : "Gameboy")
     : engine.players[engine.activePlayer].name;
   $("turn-label").textContent = `Turn ${engine.turn} · ${turnWho}`;
+  const phaseNames = { MAIN1: "Main 1", MOVE: "Move", COMBAT: "Combat", MAIN2: "Main 2" };
+  const tc = $("turn-compact");
+  if (tc) tc.textContent = `Turn ${engine.turn} · ${phaseNames[engine.phase] || engine.phase}`;
   document.querySelectorAll("#phase-pills span").forEach(sp => {
     sp.classList.toggle("active", sp.dataset.p === engine.phase);
   });
 
-  // Undo button state
-  $("btn-undo").disabled = undoStack.length === 0 || (engine.mode === "ai" && engine.activePlayer === 1) || engine.winner !== null;
+  // Undo button state (desktop + mobile menu)
+  const undoDisabled = undoStack.length === 0 || (engine.mode === "ai" && engine.activePlayer === 1) || engine.winner !== null;
+  $("btn-undo").disabled = undoDisabled;
+  const mUndo = $("m-btn-undo");
+  if (mUndo) mUndo.disabled = undoDisabled;
 
   // Next phase button label
   const nextBtn = $("btn-next");
@@ -428,7 +439,7 @@ function onHandCardClick(idx) {
   const card = engine.players[viewer].hand[idx];
   if (!card) return;
 
-  showInspectorForCard(card);
+  showInspectorForCard(card, idx);
 
   // If waiting on Gameboy (and not in an instant response window), only allow inspecting
   if (engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse) return;
@@ -443,7 +454,7 @@ function onHandCardClick(idx) {
     const res = engine.playLand(viewer, idx);
     if (res.ok) {
       selectedHandIdx = null;
-      $("inspector").classList.add("hidden");
+      setInspectorVisible(false);
       render();
     }
     return;
@@ -453,8 +464,10 @@ function onHandCardClick(idx) {
   if (selectedHandIdx === idx) {
     if (card.effect === "counter" || card.effect === "draw") {
       confirmInstantOrSelfSpell(viewer, idx);
+      setInspectorVisible(false);
     } else {
       selectedHandIdx = null;
+      setInspectorVisible(false);
       render();
     }
     return;
@@ -466,7 +479,7 @@ function onHandCardClick(idx) {
 }
 
 function afterPlayerCast() {
-  $("inspector").classList.add("hidden");
+  setInspectorVisible(false);
   // If we responded during Gameboy's turn, clear the response pause and let Gameboy possibly respond too
   if (waitingForInstantResponse) {
     const kind = waitingForInstantResponse.kind;
@@ -601,7 +614,7 @@ function onHexClick(c, r) {
           const res = engine.attackTarget(sel.id, tgt);
           if (res.ok) showDiceRoll(res.roll);
           selectedUnitId = null;
-          $("inspector").classList.add("hidden");
+          setInspectorVisible(false);
           render();
           return;
         }
@@ -617,17 +630,65 @@ function onHexClick(c, r) {
     render();
   } else {
     selectedUnitId = null;
-    $("inspector").classList.add("hidden");
+    setInspectorVisible(false);
     render();
   }
 }
 
-function showInspectorForCard(card) {
+function setInspectorVisible(visible) {
+  $("inspector").classList.toggle("hidden", !visible);
+  document.body.classList.toggle("insp-open", !!visible);
+}
+
+function showInspectorForCard(card, handIdx = null) {
   const img = getCachedImage(card.name);
   $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${card.name}" />` : "";
-  $("insp-meta").innerHTML = `<strong>${card.name}</strong> (${card.type}${card.cmc ? `, CMC ${card.cmc}` : ""})<br/>${card.text || ""}`;
-  $("insp-actions").innerHTML = "";
-  $("inspector").classList.remove("hidden");
+  $("insp-meta").innerHTML = `<strong>${card.name}</strong> <span class="insp-sub">(${card.type}${card.cmc ? `, CMC ${card.cmc}` : ""})</span><br/><span class="insp-text">${card.text || ""}</span>`;
+
+  const acts = $("insp-actions");
+  acts.innerHTML = "";
+  const viewer = getViewingPlayer();
+  const canPlay = handIdx !== null && isCardPlayableNow(viewer, card) && !(engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse);
+
+  if (canPlay && (card.effect === "counter" || card.effect === "draw")) {
+    const castBtn = document.createElement("button");
+    castBtn.className = "btn-primary btn-strip-act";
+    castBtn.type = "button";
+    castBtn.textContent = "Cast";
+    castBtn.onclick = () => {
+      confirmInstantOrSelfSpell(viewer, handIdx);
+      setInspectorVisible(false);
+    };
+    acts.appendChild(castBtn);
+  } else if (canPlay && card.type === "land") {
+    const playBtn = document.createElement("button");
+    playBtn.className = "btn-primary btn-strip-act";
+    playBtn.type = "button";
+    playBtn.textContent = "Play";
+    playBtn.onclick = () => {
+      pushUndo();
+      const res = engine.playLand(viewer, handIdx);
+      if (res.ok) {
+        selectedHandIdx = null;
+        setInspectorVisible(false);
+        render();
+      }
+    };
+    acts.appendChild(playBtn);
+  }
+
+  const cancelBtn = document.createElement("button");
+  cancelBtn.className = "btn-cancel";
+  cancelBtn.type = "button";
+  cancelBtn.textContent = "Cancel";
+  cancelBtn.onclick = () => {
+    selectedHandIdx = null;
+    setInspectorVisible(false);
+    render();
+  };
+  acts.appendChild(cancelBtn);
+
+  setInspectorVisible(true);
 }
 
 function showInspectorForUnit(u) {
@@ -641,22 +702,31 @@ function showInspectorForUnit(u) {
     u.movedDist >= 2 ? "CHARGED (2+)" : null,
   ].filter(Boolean).join(" · ");
   $("insp-meta").innerHTML = `
-    <strong>${u.card.name}</strong> (${engine.players[u.owner].name})<br/>
-    ${u.isCombatant ? `Stats: <strong>${p}/${t - u.damage}</strong> · Move ${u.moveLeft}/${u.move} · Range ${u.range}<br/>` : ""}
-    <em>${status}</em><br/>
-    ${u.card.text || ""}
+    <strong>${u.card.name}</strong> <span class="insp-sub">(${engine.players[u.owner].name})</span><br/>
+    ${u.isCombatant ? `<strong>${p}/${t - u.damage}</strong> · Move ${u.moveLeft}/${u.move} · Range ${u.range} · ` : ""}<em>${status}</em>
   `;
 
   const acts = $("insp-actions");
   acts.innerHTML = "";
   if (u.owner === engine.activePlayer && (engine.mode !== "ai" || u.owner === 0) && !u.sick && !u.tapped && !u.pacified && u.keywords.includes("mana_dork") && (engine.phase === "MAIN1" || engine.phase === "MAIN2")) {
     const btn = document.createElement("button");
-    btn.className = "btn-accent";
-    btn.textContent = "Tap: +1 Mana";
+    btn.className = "btn-accent btn-strip-act";
+    btn.type = "button";
+    btn.textContent = "+1 Mana";
     btn.onclick = () => { pushUndo(); engine.tapManaDork(u.id); render(); showInspectorForUnit(u); };
     acts.appendChild(btn);
   }
-  $("inspector").classList.remove("hidden");
+  const closeBtn = document.createElement("button");
+  closeBtn.className = "btn-cancel";
+  closeBtn.type = "button";
+  closeBtn.textContent = "Close";
+  closeBtn.onclick = () => {
+    selectedUnitId = null;
+    setInspectorVisible(false);
+    render();
+  };
+  acts.appendChild(closeBtn);
+  setInspectorVisible(true);
 }
 
 
@@ -730,6 +800,7 @@ function playNextDice() {
   const hasCounter = !!roll.counterRoll;
 
   tray.className = "rolling-tray" + (roll.attackerOwner === 1 ? " ai-roll" : "");
+  document.body.classList.add("dice-open");
   tray.innerHTML =
     '<div class="dice-who">' + who + ' attacks</div>' +
     '<div class="dice-title">' + roll.attackerName + ' → ' + roll.targetName + '</div>' +
@@ -801,7 +872,10 @@ function endDice(a, hideNow) {
   const roll = a.roll;
   if (roll.fxId != null && scene3d) scene3d.finishAttackFx(roll.fxId);
   diceActive = null;
-  if (hideNow || diceQueue.length === 0) $("dice-tray").classList.add("hidden");
+  if (hideNow || diceQueue.length === 0) {
+    $("dice-tray").classList.add("hidden");
+    document.body.classList.remove("dice-open");
+  }
   if (diceQueue.length > 0) {
     setTimeout(() => { if (!diceActive) playNextDice(); }, 250);
   } else {
@@ -814,6 +888,7 @@ function dismissDiceTray() {
   const a = diceActive;
   if (!a) {
     $("dice-tray").classList.add("hidden");
+    document.body.classList.remove("dice-open");
     return;
   }
   // A tap while dice are still rolling skips to the result instead of hiding it.
@@ -853,6 +928,7 @@ function resetDiceTray() {
   diceActive = null;
   diceQueue = [];
   $("dice-tray").classList.add("hidden");
+  document.body.classList.remove("dice-open");
 }
 
 let pendingVictory = false;
@@ -930,11 +1006,17 @@ function scheduleAiTurn() {
 // Wire up UI events
 function updateSoundButton() {
   const b = $("btn-sound");
-  if (!b) return;
-  b.innerHTML = gameAudio.muted ? "🔇<span class=\"snd-word\"> Muted</span>" : "🔊<span class=\"snd-word\"> Sound</span>";
-  b.classList.toggle("muted", gameAudio.muted);
-  b.setAttribute("aria-pressed", gameAudio.muted ? "true" : "false");
-  b.title = gameAudio.muted ? "Sound is off. Tap to turn music and effects on" : "Sound is on. Tap to mute music and effects";
+  if (b) {
+    b.innerHTML = gameAudio.muted ? "🔇<span class=\"snd-word\"> Muted</span>" : "🔊<span class=\"snd-word\"> Sound</span>";
+    b.classList.toggle("muted", gameAudio.muted);
+    b.setAttribute("aria-pressed", gameAudio.muted ? "true" : "false");
+    b.title = gameAudio.muted ? "Sound is off. Tap to turn music and effects on" : "Sound is on. Tap to mute music and effects";
+  }
+  const mb = $("m-btn-sound");
+  if (mb) {
+    mb.textContent = gameAudio.muted ? "🔇 Muted" : "🔊 Sound";
+    mb.setAttribute("aria-pressed", gameAudio.muted ? "true" : "false");
+  }
 }
 
 window.addEventListener("DOMContentLoaded", () => {
@@ -946,12 +1028,39 @@ window.addEventListener("DOMContentLoaded", () => {
   window.addEventListener("touchend", unlockAudio, { capture: true, passive: true });
   window.addEventListener("keydown", unlockAudio, { capture: true });
   updateSoundButton();
-  $("btn-sound").addEventListener("click", (e) => {
+  const toggleSound = (e) => {
     e.stopPropagation();
     gameAudio.unlock();
     gameAudio.toggleMute();
     updateSoundButton();
-  });
+  };
+  $("btn-sound").addEventListener("click", toggleSound);
+
+  // Mobile menu wiring
+  const menuBtn = $("btn-menu");
+  const mobileMenu = $("mobile-menu");
+  const setMenuOpen = (open) => {
+    if (!mobileMenu || !menuBtn) return;
+    mobileMenu.classList.toggle("hidden", !open);
+    menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
+  };
+  if (menuBtn && mobileMenu) {
+    menuBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      setMenuOpen(mobileMenu.classList.contains("hidden"));
+    });
+    document.addEventListener("click", (e) => {
+      if (!mobileMenu.classList.contains("hidden") && !mobileMenu.contains(e.target) && e.target !== menuBtn) {
+        setMenuOpen(false);
+      }
+    });
+    $("m-btn-undo").addEventListener("click", () => { performUndo(); setMenuOpen(false); });
+    $("m-btn-log").addEventListener("click", () => { $("log-drawer").classList.toggle("hidden"); setMenuOpen(false); });
+    $("m-btn-decks").addEventListener("click", () => { $("btn-decks").click(); setMenuOpen(false); });
+    $("m-btn-rules").addEventListener("click", () => { $("btn-rules").click(); setMenuOpen(false); });
+    $("m-btn-sound").addEventListener("click", (e) => { toggleSound(e); setMenuOpen(false); });
+    $("m-btn-cam").addEventListener("click", () => { scene3d.resetCamera(); setMenuOpen(false); });
+  }
 
   // Helper for automated UI verification (maps hex coords to screen coords for real mouse clicks)
   window.__hexmagic = {
@@ -978,7 +1087,7 @@ window.addEventListener("DOMContentLoaded", () => {
     if (engine.winner !== null) return;
     selectedHandIdx = null;
     selectedUnitId = null;
-    $("inspector").classList.add("hidden");
+    setInspectorVisible(false);
     if (engine.stack.length > 0) {
       resolveStackClick();
       return;

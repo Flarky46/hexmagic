@@ -1,14 +1,15 @@
 // HexMagic Core Game Engine (v4 Final Ruleset, 20 HP)
-// 7x5 hex grid, Towers at (0,2) and (6,2), 20 HP, Leylines at (3,0) & (3,4)
+// Radius-3 symmetrical hexagon (37 hexes, columns 4-5-6-7-6-5-4), Towers at (3,0) and (3,6), 20 HP, Leylines at (1,3) & (5,3)
 // d6 Power Pool: 3+ melee (2+ Charge!), 4+ ranged, 6s Crit for 2 dmg, Tower Garrison vs Flyers, Lifelink cap 20.
 
 import { runSmartAiStep, aiChooseStackResponse, aiChooseOpponentTurnInstant } from "./ai.js";
 
 export const COLS = 7;
-export const ROWS = 5;
-export const P1_TOWER = { c: 0, r: 2 };
-export const P2_TOWER = { c: 6, r: 2 };
-export const LEYLINES = [{ c: 3, r: 0 }, { c: 3, r: 4 }];
+export const ROWS = 7;
+export const CENTER_HEX = { c: 3, r: 3 };
+export const P1_TOWER = { c: 3, r: 0 };
+export const P2_TOWER = { c: 3, r: 6 };
+export const LEYLINES = [{ c: 1, r: 3 }, { c: 5, r: 3 }];
 export const PHASES = ["MAIN1", "MOVE", "COMBAT", "MAIN2"];
 
 export function offsetToCube(c, r) {
@@ -24,6 +25,12 @@ export function hexDist(a, b) {
   return Math.max(Math.abs(ca.x - cb.x), Math.abs(ca.y - cb.y), Math.abs(ca.z - cb.z));
 }
 
+// Radius-3 hexagon centred on (3,3): columns of 4,5,6,7,6,5,4 = 37 hexes.
+export function inBoard(c, r) {
+  if (c < 0 || c >= COLS || r < 0 || r >= ROWS) return false;
+  return hexDist({ c, r }, CENTER_HEX) <= 3;
+}
+
 export function hexNeighbors(c, r) {
   const even = (c & 1) === 0;
   const dirs = even
@@ -32,7 +39,7 @@ export function hexNeighbors(c, r) {
   const out = [];
   for (const [dc, dr] of dirs) {
     const nc = c + dc, nr = r + dr;
-    if (nc >= 0 && nc < COLS && nr >= 0 && nr < ROWS) out.push({ c: nc, r: nr });
+    if (inBoard(nc, nr)) out.push({ c: nc, r: nr });
   }
   return out;
 }
@@ -138,6 +145,7 @@ export class HexMagicEngine {
   }
 
   isOccupied(c, r) {
+    if (!inBoard(c, r)) return true;
     return this.isTowerHex(c, r) || !!this.getUnitAt(c, r);
   }
 
@@ -150,6 +158,7 @@ export class HexMagicEngine {
   }
 
   inArcaneRelay(owner, hex) {
+    if (!hex || !inBoard(hex.c, hex.r)) return false;
     const tower = this.players[owner].tower;
     if (hexDist(tower, hex) <= 4) return true;
     return this.units.some(u => u.owner === owner && u.isCombatant && hexDist(u, hex) <= 3);
@@ -161,6 +170,7 @@ export class HexMagicEngine {
     const out = [];
     for (let c = 0; c < COLS; c++) {
       for (let r = 0; r < ROWS; r++) {
+        if (!inBoard(c, r)) continue;
         if (this.isOccupied(c, r)) continue;
         const nearTower = hexDist({ c, r }, tower) <= 2;
         const nearPw = pws.some(pw => hexDist({ c, r }, pw) === 1);
@@ -351,6 +361,7 @@ export class HexMagicEngine {
       const out = [];
       for (let c = 0; c < COLS; c++) {
         for (let r = 0; r < ROWS; r++) {
+          if (!inBoard(c, r)) continue;
           if (this.inArcaneRelay(playerIdx, { c, r })) out.push({ kind: "hex", c, r });
         }
       }
@@ -519,7 +530,7 @@ export class HexMagicEngine {
       }
       me.graveyard.push(card);
     } else if (card.effect === "aoe_wrath") {
-      const center = target || { c: 3, r: 2 };
+      const center = (target && inBoard(target.c, target.r)) ? target : CENTER_HEX;
       const radius = card.radius || 2;
       const killed = this.units.filter(u => u.isCombatant && hexDist(u, center) <= radius);
       this.units = this.units.filter(u => !u.isCombatant || hexDist(u, center) > radius);
@@ -538,6 +549,7 @@ export class HexMagicEngine {
 
   moveUnit(unitId, destC, destR) {
     if (this.winner !== null || this.phase !== "MOVE" || this.stack.length > 0) return { ok: false };
+    if (!inBoard(destC, destR)) return { ok: false, reason: "Hex off board" };
     const u = this.units.find(x => x.id === unitId);
     if (!u || u.owner !== this.activePlayer) return { ok: false };
     const reach = this.getReachableHexes(u).find(h => h.c === destC && h.r === destR);

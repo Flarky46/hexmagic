@@ -1,7 +1,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body, #app {
   margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-  background: #0b1020; color: #f8fafc;
+  background: #6fad45; color: #f8fafc;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
 }
 
@@ -327,10 +327,206 @@ html, body, #app {
   #btn-sound .snd-word { display: none; }
 }
 
-/* Narrow phones: the sound button made the toolbar wrap, dropping the phase button under the hint banner. Keep one row. */
-@media (max-width: 400px) {
-  #toolbar { gap: 3px; }
-  #toolbar .btn-ghost { padding: 5px 5px; }
-  #toolbar .btn-primary { padding: 6px 8px; }
-  #btn-sound { min-width: 34px; }
+/* Shared new UI elements */
+.p-compact-name { display: none; }
+.turn-compact { display: none; font-size: 13px; font-weight: 800; color: #fde047; white-space: nowrap; }
+.menu-toggle {
+  display: none;
+  pointer-events: auto;
+  width: 36px; height: 36px; flex: 0 0 36px;
+  border-radius: 10px;
+  border: 1px solid #4b6350;
+  background: #243528;
+  color: #f8fafc;
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  align-items: center;
+  justify-content: center;
+}
+#mobile-menu {
+  position: fixed; top: 52px; right: 8px; z-index: 40;
+  width: 164px;
+  background: rgba(18, 28, 20, 0.96);
+  border: 1px solid #4b6350;
+  border-radius: 12px;
+  padding: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+  display: flex; flex-direction: column; gap: 2px;
+}
+#mobile-menu.hidden { display: none !important; }
+#mobile-menu button {
+  background: transparent; border: none; color: #f1f5f9;
+  text-align: left; padding: 9px 10px; font-size: 14px; font-weight: 700;
+  border-radius: 8px; cursor: pointer;
+}
+#mobile-menu button:hover:not(:disabled) { background: rgba(255, 255, 255, 0.08); }
+#mobile-menu button:disabled { opacity: 0.42; cursor: default; }
+
+.btn-cancel {
+  background: transparent; color: #e2e8f0; border: 1px solid #64748b;
+  border-radius: 10px; padding: 6px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.btn-cancel:hover { background: rgba(255, 255, 255, 0.08); }
+.btn-strip-act { padding: 6px 11px !important; font-size: 12px !important; border-radius: 10px !important; }
+.insp-sub { color: #94a3b8; font-weight: 600; }
+.insp-text { color: #cbd5e1; }
+
+/* Harmonize drawer & top HUD with grass plains */
+#hand-drawer {
+  background: rgba(16, 24, 18, 0.94);
+  border-top: 1.5px solid rgba(75, 99, 80, 0.85);
+}
+
+/* Cleaner mobile layout matching approved mockups */
+@media (max-width: 680px) {
+  #hud-top {
+    top: 0; left: 0; right: 0;
+    height: 48px;
+    padding: 6px 8px;
+    gap: 6px;
+    align-items: center;
+    background: rgba(18, 28, 20, 0.9);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.09);
+    backdrop-filter: blur(8px);
+  }
+  .player-pill {
+    padding: 5px 10px;
+    border-radius: 999px;
+    min-width: 0;
+    flex: 0 1 auto;
+    background: rgba(15, 23, 42, 0.88);
+  }
+  .player-pill .p-name,
+  .player-pill .p-extra { display: none; }
+  .p-compact-name { display: inline; }
+  .player-pill .p-stats { font-size: 13px; font-weight: 800; white-space: nowrap; margin-top: 0; }
+
+  .phase-center {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: 999px;
+    background: rgba(15, 23, 42, 0.88);
+  }
+  .phase-center .turn-label,
+  .phase-center .phase-pills { display: none; }
+  .phase-center .turn-compact { display: block; text-align: center; }
+
+  .menu-toggle { display: inline-flex; }
+
+  /* Hide desktop toolbar buttons; float #btn-next as large pill above hand */
+  #toolbar {
+    position: fixed;
+    top: auto; left: auto; right: 12px; bottom: 150px;
+    z-index: 28;
+    width: auto;
+    padding: 0; margin: 0;
+    background: transparent; border: none;
+    pointer-events: none;
+    transition: bottom 0.16s ease;
+  }
+  #toolbar .btn-ghost { display: none !important; }
+  #toolbar #btn-next {
+    pointer-events: auto;
+    background: linear-gradient(135deg, #2563eb, #3b82f6);
+    color: #fff;
+    font-weight: 800;
+    font-size: 15px;
+    border: none;
+    border-radius: 999px;
+    padding: 12px 18px;
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+  }
+  body.insp-open #toolbar { bottom: 242px; }
+  body.dice-open #toolbar { bottom: 266px; }
+
+  /* One short hint pill below top bar */
+  #hint-banner {
+    top: 56px;
+    font-size: 12px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    max-width: 88vw;
+    line-height: 1.25;
+    background: rgba(18, 28, 20, 0.86);
+    border-color: rgba(56, 189, 248, 0.85);
+  }
+  #hint-banner:not(.urgent) #hint-actions { display: none; }
+  #hint-banner.urgent {
+    border-radius: 16px;
+    background: rgba(45, 24, 6, 0.94);
+    border-color: #f59e0b;
+  }
+
+  /* Compact hand cards with readable name and cost */
+  #hand-handle { padding: 5px 12px; font-size: 12px; }
+  #hand-cards { padding: 3px 10px 8px; gap: 7px; }
+  .card-tile { flex: 0 0 76px; height: 106px; padding: 5px; }
+  .card-name { font-size: 10px; line-height: 1.12; }
+  .card-cmc { min-width: 17px; height: 17px; font-size: 10px; }
+  .card-type { font-size: 7.5px; padding: 1px 3px; }
+  .card-pt { font-size: 9.5px; padding: 1px 4px; flex-shrink: 0; }
+
+  /* Selected card / unit strip above hand so board stays visible */
+  #inspector {
+    left: 8px; right: 8px; width: auto;
+    bottom: 144px;
+    display: flex; flex-direction: row; align-items: center;
+    gap: 8px; padding: 8px 10px;
+    border-radius: 14px;
+    border: 1.5px solid #d6a84f;
+    background: rgba(18, 30, 20, 0.96);
+    max-height: 88px;
+  }
+  #inspector.hidden { display: none !important; }
+  #inspector .insp-close { display: none; }
+  #insp-img-wrap { width: 42px; height: 58px; flex: 0 0 42px; overflow: hidden; border-radius: 6px; }
+  #insp-img-wrap img { width: 42px; height: 58px; object-fit: cover; margin-bottom: 0; border-radius: 6px; }
+  #insp-meta {
+    font-size: 12px; line-height: 1.28; flex: 1; min-width: 0;
+    overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
+  }
+  #insp-actions { margin-top: 0; flex: 0 0 auto; flex-wrap: nowrap; gap: 6px; }
+
+  /* Compact dice strip above hand so it never covers fighting units */
+  #dice-tray {
+    top: auto;
+    bottom: 144px;
+    left: 8px; right: 8px;
+    transform: none;
+    width: auto;
+    max-width: none;
+    min-width: 0;
+    padding: 8px 10px;
+    border-radius: 14px;
+    border: 1.5px solid #d6a84f;
+    background: rgba(18, 28, 20, 0.96);
+    animation: trayPopMobile 0.18s ease-out;
+  }
+  @keyframes trayPopMobile {
+    from { opacity: 0; transform: translateY(10px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+  .dice-who, .dice-thresh, .dice-dismiss { display: none; }
+  .dice-title { font-size: 12px; margin: 0 0 4px; color: #fde047; text-align: left; }
+  .dice-cols { flex-direction: column; align-items: stretch; gap: 5px; }
+  .dice-col { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; }
+  .dice-row { margin: 0; gap: 6px; justify-content: flex-start; }
+  .die-wrap { padding: 0; gap: 0; }
+  .die-label { display: none; }
+  .die { width: 30px; height: 30px; border-radius: 7px; }
+  .die .pips { width: 21px; height: 21px; }
+  .die .pips i { width: 5px; height: 5px; }
+  .die b { font-size: 9px; }
+  .dice-sub { font-size: 12px; font-weight: 700; margin-top: 0; text-align: right; white-space: nowrap; }
+  .dice-counter {
+    padding-left: 0; border-left: none;
+    padding-top: 5px; border-top: 1px solid rgba(255, 255, 255, 0.1);
+    margin-top: 0;
+  }
+  .dice-counter-head { display: none; }
+
+  #stack-panel { top: 96px; right: 8px; width: 200px; }
+  #log-drawer { bottom: 146px; right: 8px; left: 8px; width: auto; max-height: 200px; }
 }

@@ -553,13 +553,16 @@ export class HexScene3D {
       blocker: 0x4ade80,
       blockable: 0xf472b6,
       blocking: 0x38bdf8,
+      opp: 0xfde047, // Gameboy's latest action (presentation only)
+      oppfrom: 0xfbbf24,
+      opptarget: 0xfb7185,
     };
     for (const [key, mesh] of this.hexMeshes.entries()) {
       const mode = highlights[key];
       const top = mesh.userData.topMat || mesh.material;
       if (mode && hlColors[mode]) {
         top.emissive.setHex(hlColors[mode]);
-        top.emissiveIntensity = mode === "selected" ? 0.85 : 0.65;
+        top.emissiveIntensity = (mode === "selected" || mode === "opp" || mode === "oppfrom" || mode === "opptarget") ? 0.95 : 0.65;
       } else {
         top.emissive.setHex(0x000000);
         top.emissiveIntensity = 0;

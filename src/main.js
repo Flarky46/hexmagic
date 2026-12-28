@@ -4,6 +4,7 @@ import { HexMagicEngine } from "./engine.js";
 import { HexScene3D, hexToWorld } from "./scene3d.js";
 import { gameAudio } from "./audio.js";
 import { TUTORIAL_STEPS, TUTORIAL_SEEN_KEY } from "./tutorial.js";
+import { snapshotForNarration, narrateStep } from "./narration.js";
 
 let engine = null;
 let scene3d = null;
@@ -52,6 +53,7 @@ function initGame(deck1, deck2, mode) {
   blockSel = null;
   clearUndo();
   engine = new HexMagicEngine(deck1, deck2, mode);
+  resetOpponentFeed();
   $("victory-modal").classList.add("hidden");
   resetDiceTray();
   pendingVictory = false;
@@ -171,6 +173,7 @@ function computeHighlights() {
       }
     }
   }
+  applyOpponentHighlights(hl);
   return hl;
 }
 
@@ -258,8 +261,9 @@ function computeAutoHint() {
     }
   }
 
-  // Priority 3: Gameboy thinking
+  // Priority 3: Gameboy thinking -> say what Gameboy just did
   if (engine.mode === "ai" && engine.activePlayer === 1) {
+    if (oppNow) return { text: `🤖 ${oppNow}` };
     return { text: `🤖 Gameboy is taking its ${engine.phase} phase...` };
   }
 
@@ -379,6 +383,7 @@ function observeSounds() {
 
 function render() {
   observeSounds();
+  updateOpponentFeedLifecycle();
   const p1 = engine.players[0];
   const p2 = engine.players[1];
 
@@ -543,6 +548,7 @@ function confirmInstantOrSelfSpell(viewer, idx) {
 }
 
 function onHandCardClick(idx) {
+  if (engine && engine.activePlayer === 0) playerActed();
   if (engine.winner !== null) return;
   const viewer = getViewingPlayer();
   const card = engine.players[viewer].hand[idx];
@@ -604,8 +610,10 @@ function afterPlayerCast() {
 
   // Player 1's own turn: let Gameboy respond on stack if it wants
   if (engine.mode === "ai") {
+    const beforeResp = snapshotForNarration(engine);
     const aiResponded = engine.aiMayRespondToStack(1);
     if (aiResponded) {
+      noteOpponentStep(beforeResp, { defense: true });
       clearUndo();
       render();
       // If Player 1 can counter back or respond, pause; otherwise auto-resolve cleanly
@@ -673,6 +681,7 @@ function passInstantResponse() {
 }
 
 function onHexClick(c, r) {
+  if (engine && engine.activePlayer === 0) playerActed();
   if (engine.winner !== null) return;
   const viewer = getViewingPlayer();
 
@@ -818,7 +827,9 @@ function confirmPlayerAttackers() {
   selectedUnitId = null;
   selectedHandIdx = null;
   setInspectorVisible(false);
+  const beforeBlocks = snapshotForNarration(engine);
   const fin = engine.finishDeclarations();
+  noteOpponentStep(beforeBlocks, { defense: true });
   if (!fin.waitingForBlocks) {
     clearUndo(); // Dice RNG revealed -> clear undo stack
     showRolls(fin.rolls);
@@ -832,7 +843,9 @@ function confirmPlayerBlocks() {
   blockSel = null;
   selectedUnitId = null;
   setInspectorVisible(false);
+  const beforeResolve = snapshotForNarration(engine);
   const res = engine.confirmBlocks();
+  noteOpponentStep(beforeResolve);
   clearUndo();
   showRolls(res.rolls);
   render();
@@ -1155,7 +1168,7 @@ function resolveStackClick() {
 }
 
 let aiRollSeqSeen = 0;
-function scheduleAiTurn() {
+function scheduleAiTurn(delayMs) {
   if (aiTimer) clearTimeout(aiTimer);
   if (engine.winner !== null || engine.mode !== "ai" || engine.activePlayer !== 1) return;
 
@@ -1165,7 +1178,9 @@ function scheduleAiTurn() {
     clearUndo();
     const prevPhase = engine.phase;
     const prevDiceTs = engine.lastDiceRoll?.ts || 0;
+    const before = snapshotForNarration(engine);
     const res = engine.runAiPhaseStep(1);
+    const note = noteOpponentStep(before);
     if ((engine.combatRollSeq || 0) !== aiRollSeqSeen) {
       aiRollSeqSeen = engine.combatRollSeq || 0;
       showRolls(engine.lastCombatRolls || []);
@@ -1189,11 +1204,13 @@ function scheduleAiTurn() {
       // Player 1 has no playable instant -> resolve smoothly after a short beat
       aiTimer = setTimeout(() => {
         if (engine.stack.length > 0 && engine.winner === null) {
+          const beforeResolve = snapshotForNarration(engine);
           engine.resolveTopOfStack();
+          noteOpponentStep(beforeResolve);
           render();
         }
-        if (engine.winner === null && engine.activePlayer === 1) scheduleAiTurn();
-      }, 650);
+        if (engine.winner === null && engine.activePlayer === 1) scheduleAiTurn(oppNextDelay());
+      }, OPP_READ_MS);
       return;
     }
 
@@ -1208,12 +1225,12 @@ function scheduleAiTurn() {
 
     render();
     if (engine.winner === null && engine.activePlayer === 1) {
-      scheduleAiTurn();
+      scheduleAiTurn(oppNextDelay());
     } else if (engine.winner === null && engine.activePlayer === 0) {
       preloadVisibleImages();
       render();
     }
-  }, 560);
+  }, delayMs ?? OPP_START_MS);
 }
 
 // Wire up UI events
@@ -1294,6 +1311,7 @@ window.addEventListener("DOMContentLoaded", () => {
   };
 
   $("btn-next").addEventListener("click", () => {
+    if (engine && engine.activePlayer === 0 && !playerIsBlocking()) playerActed();
     if (waitingForInstantResponse) {
       passInstantResponse();
       return;
@@ -1523,4 +1541,160 @@ function setupLaunchScreens() {
     else if (e.key === "ArrowRight") $("tut-next").click();
     else if (e.key === "ArrowLeft" && tutorialIdx > 0) $("tut-back").click();
   });
+}
+
+
+// ---------- Gameboy action narration (presentation only) ----------
+// Each meaningful Gameboy action stays on screen about 2 seconds, the hint banner says what it just did,
+// the hexes involved glow gold/pink, and a short list of this turn's Gameboy actions stays up
+// until the player starts doing things on their own turn.
+const OPP_READ_MS = 2000;   // pause after a meaningful action (land, spell, deploy, move, attack, damage)
+const OPP_MINOR_MS = 1300;  // pause after a small note (phase change, leyline mana)
+const OPP_QUIET_MS = 450;   // steps where nothing visible happened
+const OPP_START_MS = 800;   // beat before Gameboy's first action
+let oppNow = "";
+let oppFeed = [];          // [{ text, kind }]
+let oppHighlights = [];    // [{ c, r, mode }]
+let oppLastNote = null;    // { meaningful, events }
+let oppFeedVisible = false;
+let oppTurnActive = false;
+let oppRecap = false;      // Gameboy's turn ended; keep the list until the player acts
+let oppEngineSeen = null;
+
+function resetOpponentFeed() {
+  oppNow = "";
+  oppFeed = [];
+  oppHighlights = [];
+  oppLastNote = null;
+  oppFeedVisible = false;
+  oppTurnActive = false;
+  oppRecap = false;
+  renderOpponentFeed();
+}
+
+function noteOpponentStep(before, opts = {}) {
+  if (!engine || !before || engine.mode !== "ai") return null;
+  const note = narrateStep(engine, before, opts);
+  oppLastNote = note;
+  // The list only ever shows Gameboy's own actions (including blocks Gameboy makes).
+  const evs = note.events.filter(e => e.by !== "you");
+  if (opts.defense) {
+    // Gameboy acting on the player's turn (blocking, responding with an instant)
+    if (evs.length === 0) return note;
+  }
+  if (evs.length > 0) {
+    for (const e of evs) oppFeed.push(e);
+    if (oppFeed.length > 30) oppFeed = oppFeed.slice(-30);
+    // The banner shows only the newest action (a hit plus its "destroyed" line); the list keeps them all.
+    oppNow = evs.slice(-2).map(e => e.text).join(" ");
+    if (oppNow.length > 150) oppNow = evs[evs.length - 1].text;
+    const hls = [];
+    for (const e of evs) {
+      (e.hexes || []).forEach((h, i) => {
+        if (!h || h[0] == null) return;
+        let mode = "opp";
+        if (e.kind === "move" && e.from && i === 1) mode = "oppfrom";
+        if ((e.kind === "attack" || e.kind === "cast") && i > 0) mode = "opptarget";
+        if (e.kind === "block" && i > 0) mode = "opptarget";
+        hls.push({ c: h[0], r: h[1], mode });
+      });
+    }
+    oppHighlights = hls;
+    oppFeedVisible = true;
+    if (engine.activePlayer === 1) oppTurnActive = true;
+    else oppRecap = true;
+  } else if (note.after.active !== before.active) {
+    // turn changed
+  }
+  return note;
+}
+
+function oppNextDelay() {
+  const n = oppLastNote;
+  if (!n) return OPP_READ_MS;
+  if (n.events.length === 0) {
+    // phase change or nothing visible
+    return n.after && n.phaseChanged ? OPP_MINOR_MS : OPP_QUIET_MS;
+  }
+  if (n.events.some(e => e.kind === "damage")) return OPP_MINOR_MS; // dice tray already holds the result ~4.5 s
+  return n.meaningful ? OPP_READ_MS : OPP_MINOR_MS;
+}
+
+function applyOpponentHighlights(hl) {
+  if (!oppFeedVisible || oppHighlights.length === 0) return;
+  for (const h of oppHighlights) {
+    const key = `${h.c},${h.r}`;
+    if (playerIsBlocking() && hl[key]) continue; // keep the block-assignment colours while the player picks blockers
+    hl[key] = h.mode;
+  }
+}
+
+function opponentFeedShouldShow() {
+  if (!engine || engine.mode !== "ai") return false;
+  if (!oppFeedVisible || oppFeed.length === 0) return false;
+  return true;
+}
+
+function renderOpponentFeed() {
+  const el = $("opp-feed");
+  if (!el) return;
+  const show = opponentFeedShouldShow();
+  el.classList.toggle("hidden", !show);
+  if (!show) return;
+  const title = $("opp-feed-title");
+  const onOppTurn = engine.activePlayer === 1;
+  title.textContent = onOppTurn ? "🤖 Gameboy's turn" : "🤖 Gameboy's last actions";
+  const list = $("opp-feed-list");
+  // Show the newest actions, and only whole entries: drop older ones until everything fits (never cut a line).
+  let count = Math.min(oppFeed.length, 6);
+  const more = $("opp-feed-more");
+  const paint = () => {
+    const items = oppFeed.slice(-count);
+    list.innerHTML = items.map((e, i) => `<li class="${i === items.length - 1 ? "latest" : ""} k-${e.kind}">${escapeHtml(e.text)}</li>`).join("");
+    const hiddenN = oppFeed.length - count;
+    if (more) {
+      more.textContent = hiddenN > 0 ? `+${hiddenN} earlier` : "";
+      more.classList.toggle("hidden", hiddenN === 0);
+    }
+  };
+  paint();
+  while (count > 1 && list.scrollHeight > list.clientHeight + 1) { count--; paint(); }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));
+}
+
+// Called on every render: notice turn changes and hide the recap once the player acts.
+let oppActiveSeen = null;
+function updateOpponentFeedLifecycle() {
+  if (!engine) return;
+  if (oppEngineSeen !== engine) { oppEngineSeen = engine; oppActiveSeen = engine.activePlayer; }
+  if (engine.activePlayer !== oppActiveSeen) {
+    if (engine.activePlayer === 1) {
+      // Gameboy's turn begins: fresh list for this turn
+      oppFeed = [];
+      oppNow = "";
+      oppHighlights = [];
+      oppFeedVisible = false;
+      oppRecap = false;
+      oppTurnActive = true;
+    } else {
+      // Gameboy's turn ended: keep the list up as a recap until the player acts
+      oppTurnActive = false;
+      if (oppFeed.length > 0) { oppRecap = true; oppFeedVisible = true; }
+      oppHighlights = [];
+    }
+    oppActiveSeen = engine.activePlayer;
+  }
+  renderOpponentFeed();
+}
+
+function playerActed() {
+  if (oppRecap && engine && engine.activePlayer === 0) {
+    oppFeedVisible = false;
+    oppHighlights = [];
+    oppRecap = false;
+    renderOpponentFeed();
+  }
 }

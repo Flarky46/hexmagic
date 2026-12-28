@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⬡</text></svg>" />
   <title>HexMagic — Play vs Gameboy</title>
-  <script type="module" crossorigin src="./assets/index-DAEWJ_j5.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-D1FAyWoz.css">
+  <script type="module" crossorigin src="./assets/index-BeQYZqlg.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-B_1b7f-p.css">
 </head>
 <body>
   <div id="app">
@@ -60,6 +60,13 @@
       <button id="btn-sound" class="btn-ghost" title="Turn sound on or off" aria-label="Toggle sound">🔊 Sound</button>
       <button id="btn-next" class="btn-primary">Move →</button>
     </div>
+
+    <!-- Gameboy action recap: short running list of what Gameboy did this turn -->
+    <aside id="opp-feed" class="hidden" aria-live="polite">
+      <div id="opp-feed-title">🤖 Gameboy's turn</div>
+      <ol id="opp-feed-list"></ol>
+      <div id="opp-feed-more" class="hidden"></div>
+    </aside>
 
     <!-- Context Hint / Instant Response Banner -->
     <div id="hint-banner" class="hidden">

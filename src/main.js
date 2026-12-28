@@ -3,6 +3,7 @@ import { buildPreconDeck, fetchScryfallCard, getCachedImage, importDeckInput } f
 import { HexMagicEngine } from "./engine.js";
 import { HexScene3D, hexToWorld } from "./scene3d.js";
 import { gameAudio } from "./audio.js";
+import { TUTORIAL_STEPS, TUTORIAL_SEEN_KEY } from "./tutorial.js";
 
 let engine = null;
 let scene3d = null;
@@ -1270,6 +1271,7 @@ window.addEventListener("DOMContentLoaded", () => {
     $("m-btn-log").addEventListener("click", () => { $("log-drawer").classList.toggle("hidden"); setMenuOpen(false); });
     $("m-btn-decks").addEventListener("click", () => { $("btn-decks").click(); setMenuOpen(false); });
     $("m-btn-rules").addEventListener("click", () => { $("btn-rules").click(); setMenuOpen(false); });
+    $("m-btn-tutorial").addEventListener("click", () => { setMenuOpen(false); openTutorial("menu"); });
     $("m-btn-sound").addEventListener("click", (e) => { toggleSound(e); setMenuOpen(false); });
     $("m-btn-cam").addEventListener("click", () => { scene3d.resetCamera(); setMenuOpen(false); });
   }
@@ -1382,6 +1384,8 @@ window.addEventListener("DOMContentLoaded", () => {
     $("deck-modal").classList.remove("hidden");
   });
   $("btn-rules").addEventListener("click", () => $("rules-modal").classList.remove("hidden"));
+  $("btn-tutorial").addEventListener("click", () => openTutorial("menu"));
+  setupLaunchScreens();
   $("btn-rematch").addEventListener("click", () => initGame(currentDeck1, currentDeck2, currentMode));
   $("btn-change-decks").addEventListener("click", () => {
     $("victory-modal").classList.add("hidden");
@@ -1437,4 +1441,86 @@ window.addEventListener("DOMContentLoaded", () => {
   });
 
   initGame(currentDeck1, currentDeck2, currentMode);
+  document.body.classList.add("splash-open");
 });
+
+// ===== Home splash screen + launch tutorial =====
+// The splash shows every time the page loads. Pressing Start Game hides it and,
+// the first time only, opens the tutorial (unless it was already opened from the splash).
+let tutorialIdx = 0;
+let tutorialOpenedFromSplash = false;
+
+function tutorialSeen() {
+  try { return localStorage.getItem(TUTORIAL_SEEN_KEY) === "1"; } catch (e) { return false; }
+}
+function markTutorialSeen() {
+  try { localStorage.setItem(TUTORIAL_SEEN_KEY, "1"); } catch (e) { /* storage unavailable */ }
+}
+function splashVisible() {
+  const s = $("splash");
+  return !!s && !s.classList.contains("gone");
+}
+
+function renderTutorialStep() {
+  const steps = TUTORIAL_STEPS;
+  tutorialIdx = Math.max(0, Math.min(tutorialIdx, steps.length - 1));
+  const st = steps[tutorialIdx];
+  $("tut-icon").textContent = st.icon || "";
+  $("tut-title").textContent = st.title || "";
+  $("tut-text").textContent = st.text || "";
+  $("tut-count").textContent = `${tutorialIdx + 1} / ${steps.length}`;
+  $("tut-dots").innerHTML = steps.map((_, i) => `<i class="${i === tutorialIdx ? "on" : ""}"></i>`).join("");
+  $("tut-back").disabled = tutorialIdx === 0;
+  const last = tutorialIdx === steps.length - 1;
+  $("tut-next").textContent = last ? (splashVisible() ? "▶ Start Game" : "✓ Let's Play") : "Next →";
+}
+
+// from: "launch" (after Start, first time) | "splash" (How to Play) | "menu" (replay)
+function openTutorial(from) {
+  tutorialOpenedFromSplash = from === "splash";
+  tutorialIdx = 0;
+  renderTutorialStep();
+  $("tutorial").classList.remove("hidden");
+}
+
+function closeTutorial() {
+  $("tutorial").classList.add("hidden");
+  markTutorialSeen();
+}
+
+function hideSplash() {
+  const s = $("splash");
+  if (!s || s.classList.contains("gone")) return;
+  s.classList.add("leaving");
+  setTimeout(() => { s.classList.add("gone"); s.classList.remove("leaving"); document.body.classList.remove("splash-open"); }, 280);
+}
+
+function startFromSplash() {
+  const firstTime = !tutorialSeen();
+  hideSplash();
+  if (firstTime) openTutorial("launch");
+}
+
+function setupLaunchScreens() {
+  $("splash-start").addEventListener("click", startFromSplash);
+  $("splash-tutorial").addEventListener("click", () => openTutorial("splash"));
+  $("tut-back").addEventListener("click", () => { tutorialIdx--; renderTutorialStep(); });
+  $("tut-skip").addEventListener("click", () => closeTutorial());
+  $("tut-next").addEventListener("click", () => {
+    if (tutorialIdx < TUTORIAL_STEPS.length - 1) {
+      tutorialIdx++;
+      renderTutorialStep();
+      return;
+    }
+    // Finished the last step
+    const startNow = tutorialOpenedFromSplash && splashVisible();
+    closeTutorial();
+    if (startNow) hideSplash();
+  });
+  window.addEventListener("keydown", (e) => {
+    if ($("tutorial").classList.contains("hidden")) return;
+    if (e.key === "Escape") closeTutorial();
+    else if (e.key === "ArrowRight") $("tut-next").click();
+    else if (e.key === "ArrowLeft" && tutorialIdx > 0) $("tut-back").click();
+  });
+}

@@ -74,6 +74,8 @@ export class HexMagicEngine {
     this.log = [];
     this.lastDiceRoll = null; // For animated dice tray UI
     this.lastVfx = []; // { type: "burst"|"beam"|"hit", hex, color }
+    this.fxSeq = 0;
+    this.fxEvents = []; // Presentation-only animation cues (moves, hits, deaths). Never read by rules or AI.
 
     this.addLog(`Match started vs ${this.players[1].name}! Destroy the enemy Tower (20 HP).`);
     this.startTurn(true);
@@ -111,6 +113,15 @@ export class HexMagicEngine {
     this.log = s.log;
     this.lastDiceRoll = s.lastDiceRoll;
     this.lastVfx = [];
+    this.fxEvents = [];
+    this.restoredAt = (this.restoredAt || 0) + 1; // UI uses this to skip animations after Undo
+  }
+
+  // Record a visual cue for the UI. Does not affect game state.
+  pushFx(ev) {
+    if (!this.fxEvents) this.fxEvents = [];
+    this.fxEvents.push(ev);
+    if (this.fxEvents.length > 80) this.fxEvents.shift();
   }
 
   addLog(msg) {
@@ -475,6 +486,7 @@ export class HexMagicEngine {
         }
         this.units = this.units.filter(x => x.id !== u.id);
         this.players[u.owner].graveyard.push(u.card);
+        this.pushFx({ type: "death", unitId: u.id, c: u.c, r: u.r, source: "spell" });
         this.addLog(`${card.name} removed ${u.card.name}!`);
         this.lastVfx.push({ type: "burst", hex: u, color: 0xfbbf24 });
       }
@@ -484,6 +496,7 @@ export class HexMagicEngine {
       if (target?.kind === "tower") {
         const tgtPlayer = this.players[target.owner];
         tgtPlayer.hp -= dmg;
+        this.pushFx({ type: "damage", kind: "tower", owner: tgtPlayer.id, c: tgtPlayer.tower.c, r: tgtPlayer.tower.r, amount: dmg, hpAfter: tgtPlayer.hp, source: "spell", spell: card.name });
         this.addLog(`${card.name} dealt ${dmg} damage to ${tgtPlayer.name}'s Tower (${Math.max(0, tgtPlayer.hp)} HP)!`);
         this.lastVfx.push({ type: "burst", hex: tgtPlayer.tower, color: 0xf97316 });
         if (tgtPlayer.hp <= 0) this.winner = 1 - tgtPlayer.id;
@@ -492,8 +505,11 @@ export class HexMagicEngine {
         if (u) {
           u.damage += dmg;
           this.lastVfx.push({ type: "burst", hex: u, color: 0xf97316 });
-          if (u.damage >= this.getUnitToughness(u)) {
+          const burnKilled = u.damage >= this.getUnitToughness(u);
+          this.pushFx({ type: "damage", kind: "unit", unitId: u.id, c: u.c, r: u.r, amount: dmg, source: "spell", spell: card.name, killed: burnKilled });
+          if (burnKilled) {
             this.units = this.units.filter(x => x.id !== u.id);
+            this.pushFx({ type: "death", unitId: u.id, c: u.c, r: u.r, source: "spell" });
             this.players[u.owner].graveyard.push(u.card);
             this.addLog(`${card.name} burned ${u.card.name} for ${dmg} (destroyed)!`);
           } else {
@@ -507,7 +523,10 @@ export class HexMagicEngine {
       const radius = card.radius || 2;
       const killed = this.units.filter(u => u.isCombatant && hexDist(u, center) <= radius);
       this.units = this.units.filter(u => !u.isCombatant || hexDist(u, center) > radius);
-      for (const k of killed) this.players[k.owner].graveyard.push(k.card);
+      for (const k of killed) {
+        this.players[k.owner].graveyard.push(k.card);
+        this.pushFx({ type: "death", unitId: k.id, c: k.c, r: k.r, source: "spell" });
+      }
       this.addLog(`${card.name} blasted radius ${radius} at (${center.c + 1},${center.r + 1}) — ${killed.length} units destroyed!`);
       this.lastVfx.push({ type: "burst", hex: center, color: 0xffffff });
       me.graveyard.push(card);
@@ -523,11 +542,13 @@ export class HexMagicEngine {
     if (!u || u.owner !== this.activePlayer) return { ok: false };
     const reach = this.getReachableHexes(u).find(h => h.c === destC && h.r === destR);
     if (!reach) return { ok: false, reason: "Hex out of reach" };
+    const fromHex = { c: u.c, r: u.r };
 
     u.c = destC;
     u.r = destR;
     u.moveLeft -= reach.dist;
     u.movedDist += reach.dist;
+    this.pushFx({ type: "move", unitId: u.id, from: fromHex, to: { c: destC, r: destR } });
     // ZOC stop (Menace requires 2+ adjacent enemies; Flying ignores ZOC)
     if (!u.keywords.includes("flying")) {
       const adj = this.adjacentEnemyCount(u.owner, u.c, u.r);
@@ -564,6 +585,8 @@ export class HexMagicEngine {
     const me = this.players[att.owner];
     const opp = this.players[1 - att.owner];
     const attPower = this.getUnitPower(att);
+    const attHex = { c: att.c, r: att.r };
+    const attId = att.id;
     const dist = hexDist(att, target);
     const isRanged = dist > 1;
     const charged = !isRanged && att.movedDist >= 2;
@@ -575,12 +598,14 @@ export class HexMagicEngine {
 
     let counterRoll = null;
     let targetName = "";
+    let fxInfo = null;
 
     if (target.kind === "tower") {
       targetName = (opp.name === "You" ? "Your Tower" : `${opp.name}'s Tower`);
       opp.hp -= attRoll.dmg;
       if (att.keywords.includes("lifelink")) me.hp = Math.min(20, me.hp + attRoll.dmg);
       this.lastVfx.push({ type: "burst", hex: opp.tower, color: 0xef4444 });
+      fxInfo = { targetKind: "tower", targetOwner: opp.id, targetHex: { c: opp.tower.c, r: opp.tower.r }, targetUnitId: null, dmg: attRoll.dmg, hpAfter: opp.hp, defDied: false, counterDmg: null, attDied: false };
       this.addLog(`${att.card.name} ${charged ? "CHARGED " : ""}attacked ${targetName} for ${attRoll.dmg} dmg (${Math.max(0, opp.hp)} HP left)!`);
       if (opp.hp <= 0) {
         this.winner = att.owner;
@@ -609,6 +634,7 @@ export class HexMagicEngine {
 
       def.damage += attRoll.dmg;
       this.lastVfx.push({ type: "burst", hex: def, color: 0xf59e0b });
+      fxInfo = { targetKind: "unit", targetOwner: def.owner, targetHex: { c: def.c, r: def.r }, targetUnitId: def.id, dmg: attRoll.dmg, lethal: attRoll.lethal, defDied: false, counterDmg: counterRoll ? counterRoll.dmg : null, attDied: false, trample: null };
 
       let msg = `${att.card.name} ${charged ? "CHARGED " : ""}hit ${def.card.name} for ${attRoll.dmg}${attRoll.lethal ? " (Deathtouch!)" : ""}`;
       if (counterRoll) msg += ` | Counter: ${counterRoll.dmg}`;
@@ -618,8 +644,10 @@ export class HexMagicEngine {
         this.units = this.units.filter(x => x.id !== def.id);
         opp.graveyard.push(def.card);
         this.addLog(`${def.card.name} was destroyed!`);
+        fxInfo.defDied = true;
         if (att.keywords.includes("trample") && excess > 0 && hexDist(def, opp.tower) === 1) {
           opp.hp -= excess;
+          fxInfo.trample = { owner: opp.id, c: opp.tower.c, r: opp.tower.r, amount: excess, hpAfter: opp.hp };
           this.addLog(`Trample dealt ${excess} excess damage to ${opp.name}'s Tower (${Math.max(0, opp.hp)} HP)!`);
           if (opp.hp <= 0) this.winner = att.owner;
         }
@@ -628,6 +656,7 @@ export class HexMagicEngine {
         this.units = this.units.filter(x => x.id !== att.id);
         me.graveyard.push(att.card);
         this.addLog(`${att.card.name} fell to the counter-strike!`);
+        fxInfo.attDied = true;
       }
     }
 
@@ -641,6 +670,10 @@ export class HexMagicEngine {
       counterRoll,
       ts: Date.now(),
     };
+    if (fxInfo) {
+      this.lastDiceRoll.fxId = ++this.fxSeq;
+      this.pushFx({ type: "attack", fxId: this.lastDiceRoll.fxId, attackerId: attId, attackerHex: attHex, attackerOwner: att.owner, ...fxInfo });
+    }
     return { ok: true, roll: this.lastDiceRoll };
   }
 

@@ -8,7 +8,6 @@ let scene3d = null;
 let selectedHandIdx = null;
 let selectedUnitId = null;
 let aiTimer = null;
-let diceHideTimer = null;
 let undoStack = [];
 let waitingForInstantResponse = null; // null | { kind: "stack" | "before_combat" }
 
@@ -49,7 +48,8 @@ function initGame(deck1, deck2, mode) {
   clearUndo();
   engine = new HexMagicEngine(deck1, deck2, mode);
   $("victory-modal").classList.add("hidden");
-  $("dice-tray").classList.add("hidden");
+  resetDiceTray();
+  pendingVictory = false;
   $("inspector").classList.add("hidden");
   $("p1-name").textContent = mode === "ai" ? "You" : "Player 1";
   $("p2-name").textContent = mode === "ai" ? "Gameboy" : "Player 2";
@@ -298,7 +298,8 @@ function render() {
       ? (engine.winner === 0 ? "🏆 You Beat Gameboy!" : "🤖 Gameboy Wins!")
       : `🏆 ${winP.name} Wins!`;
     $("victory-sub").textContent = `Match finished on Turn ${engine.turn}. Your Tower: ${Math.max(0, p1.hp)} HP · ${p2.name}'s Tower: ${Math.max(0, p2.hp)} HP.`;
-    $("victory-modal").classList.remove("hidden");
+    if (diceTrayBusy()) pendingVictory = true;
+    else $("victory-modal").classList.remove("hidden");
   }
 }
 
@@ -553,6 +554,7 @@ function onHexClick(c, r) {
           const res = engine.attackTarget(sel.id, tgt);
           if (res.ok) showDiceRoll(res.roll);
           selectedUnitId = null;
+          $("inspector").classList.add("hidden");
           render();
           return;
         }
@@ -610,30 +612,201 @@ function showInspectorForUnit(u) {
   $("inspector").classList.remove("hidden");
 }
 
+
+// ---------- Animated dice tray ----------
+// Shows the d6 Power Pool rolling (tumbling faces) for about a second, then settles on the real results.
+const DICE_ROLL_MS = 1050;
+const DICE_COUNTER_ROLL_MS = 900;
+const DICE_HOLD_MS = 4500;
+let diceQueue = [];
+let diceActive = null; // { roll, timers: [], settledAttack, settledCounter }
+
+function dicePipHtml(v) {
+  const map = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+  const on = new Set(map[v] || []);
+  let h = "";
+  for (let i = 0; i < 9; i++) h += '<i class="' + (on.has(i) ? "on" : "") + '"></i>';
+  return h;
+}
+
+function diceFacesHtml(r, settled) {
+  return r.dice.map((d) => {
+    const face = settled ? d.val : 1 + Math.floor(Math.random() * 6);
+    const cls = settled ? (d.crit ? "crit" : d.hit ? "hit" : "miss") : "rolling";
+    const label = settled ? (d.crit ? "CRIT" : d.hit ? "HIT" : "MISS") : "&nbsp;";
+    return '<span class="die-wrap"><span class="die ' + cls + '"><span class="pips">' + dicePipHtml(face) + '</span><b>' + face + '</b></span><span class="die-label ' + (settled ? cls : "") + '">' + label + '</span></span>';
+  }).join("");
+}
+
+function thresholdWords(roll) {
+  if (roll.isRanged) return "Ranged, hits on 4+";
+  if (roll.charged) return "Charge! Melee, hits on 2+";
+  return "Melee, hits on 3+";
+}
+
+function resultWords(r) {
+  const n = r.dice.length;
+  if (n === 0) return "No dice (0 Power)";
+  const hits = r.hits || 0;
+  let t = hits + " of " + n + " hit · <strong>" + r.dmg + " damage</strong>";
+  if (r.crits) t += " · " + r.crits + " crit" + (r.crits > 1 ? "s" : "") + " (6 = 2 dmg)";
+  if (r.lethal) t += " · ☠ Deathtouch!";
+  return t;
+}
+
+function diceTrayBusy() {
+  return !!diceActive || diceQueue.length > 0;
+}
+
 function showDiceRoll(roll) {
   if (!roll) return;
-  const tray = $("dice-tray");
-  const modeTag = roll.isRanged ? "Ranged 4+" : (roll.charged ? "⚡ CHARGE 2+!" : "Melee 3+");
-  const renderDice = (r) => r.dice.map(d =>
-    `<span class="die ${d.crit ? "crit" : (d.hit ? "hit" : "")}">${d.val}</span>`
-  ).join("");
+  diceQueue.push(roll);
+  if (!diceActive) playNextDice();
+}
 
-  let html = `
-    <div class="dice-title">${roll.attackerName} → ${roll.targetName} (${modeTag})</div>
-    <div class="dice-row">${renderDice(roll.attRoll)}</div>
-    <div class="dice-sub">Dealt <strong>${roll.attRoll.dmg} dmg</strong>${roll.attRoll.crits ? ` (${roll.attRoll.crits} Crit!)` : ""}${roll.attRoll.lethal ? " · ☠ Deathtouch!" : ""}</div>
-  `;
-  if (roll.counterRoll) {
-    html += `
-      <div class="dice-sub" style="margin-top:6px;color:#fca5a5;">Counter-Strike (3+):</div>
-      <div class="dice-row">${renderDice(roll.counterRoll)}</div>
-      <div class="dice-sub">Counter dealt <strong>${roll.counterRoll.dmg} dmg</strong>${roll.counterRoll.lethal ? " · ☠ Deathtouch!" : ""}</div>
-    `;
+function clearDiceTimers(a) {
+  if (!a) return;
+  for (const t of a.timers) { clearInterval(t); clearTimeout(t); }
+  a.timers = [];
+}
+
+function playNextDice() {
+  const tray = $("dice-tray");
+  if (diceQueue.length === 0) {
+    diceActive = null;
+    return;
   }
-  tray.innerHTML = html;
-  tray.classList.remove("hidden");
-  if (diceHideTimer) clearTimeout(diceHideTimer);
-  diceHideTimer = setTimeout(() => tray.classList.add("hidden"), 5500);
+  const roll = diceQueue.shift();
+  const a = { roll, timers: [], settledAttack: false, settledCounter: false };
+  diceActive = a;
+  const who = roll.attackerOwner === 0 ? (engine.mode === "ai" ? "You" : "Player 1") : (engine.mode === "ai" ? "Gameboy" : "Player 2");
+  const hasCounter = !!roll.counterRoll;
+
+  tray.className = "rolling-tray" + (roll.attackerOwner === 1 ? " ai-roll" : "");
+  tray.innerHTML =
+    '<div class="dice-who">' + who + ' attacks</div>' +
+    '<div class="dice-title">' + roll.attackerName + ' → ' + roll.targetName + '</div>' +
+    '<div class="dice-thresh">' + thresholdWords(roll) + ' · 1d6 per Power · 6 = crit (2 dmg)</div>' +
+    '<div class="dice-cols"><div class="dice-col">' +
+    '<div class="dice-row" id="dice-att-row">' + diceFacesHtml(roll.attRoll, false) + '</div>' +
+    '<div class="dice-sub" id="dice-att-res">Rolling…</div>' +
+    '</div>' +
+    (hasCounter ? '<div class="dice-counter dice-col hidden" id="dice-counter-block">' +
+      '<div class="dice-sub dice-counter-head">Counter-strike: ' + roll.targetName + ' · Melee, hits on 3+</div>' +
+      '<div class="dice-row" id="dice-ctr-row">' + diceFacesHtml(roll.counterRoll, false) + '</div>' +
+      '<div class="dice-sub" id="dice-ctr-res">Rolling…</div>' +
+    '</div>' : "") +
+    '</div>' +
+    '<div class="dice-dismiss">Tap to dismiss</div>';
+
+  const cycle = (rowId, r) => {
+    const row = $(rowId);
+    if (row) row.innerHTML = diceFacesHtml(r, false);
+  };
+  const cyc1 = setInterval(() => cycle("dice-att-row", roll.attRoll), 90);
+  a.timers.push(cyc1);
+
+  a.timers.push(setTimeout(() => {
+    clearInterval(cyc1);
+    const row = $("dice-att-row");
+    if (row) row.innerHTML = diceFacesHtml(roll.attRoll, true);
+    const res = $("dice-att-res");
+    if (res) res.innerHTML = resultWords(roll.attRoll);
+    tray.classList.add("settled");
+    a.settledAttack = true;
+    if (roll.fxId != null && scene3d) scene3d.onAttackDiceSettled(roll.fxId);
+
+    if (hasCounter) {
+      a.timers.push(setTimeout(() => {
+        const blk = $("dice-counter-block");
+        if (blk) blk.classList.remove("hidden");
+        const cyc2 = setInterval(() => cycle("dice-ctr-row", roll.counterRoll), 90);
+        a.timers.push(cyc2);
+        a.timers.push(setTimeout(() => {
+          clearInterval(cyc2);
+          const crow = $("dice-ctr-row");
+          if (crow) crow.innerHTML = diceFacesHtml(roll.counterRoll, true);
+          const cres = $("dice-ctr-res");
+          if (cres) cres.innerHTML = "Counter: " + resultWords(roll.counterRoll);
+          a.settledCounter = true;
+          if (roll.fxId != null && scene3d) scene3d.onCounterDiceSettled(roll.fxId);
+          scheduleDiceEnd(a);
+        }, DICE_COUNTER_ROLL_MS));
+      }, 350));
+    } else {
+      scheduleDiceEnd(a);
+    }
+  }, DICE_ROLL_MS));
+}
+
+function scheduleDiceEnd(a) {
+  a.timers.push(setTimeout(() => endDice(a, false), DICE_HOLD_MS));
+}
+
+// Finish the current tray: make sure board impacts play, hide, then play the next queued roll.
+function endDice(a, hideNow) {
+  if (!a || diceActive !== a) return;
+  clearDiceTimers(a);
+  const roll = a.roll;
+  if (roll.fxId != null && scene3d) scene3d.finishAttackFx(roll.fxId);
+  diceActive = null;
+  if (hideNow || diceQueue.length === 0) $("dice-tray").classList.add("hidden");
+  if (diceQueue.length > 0) {
+    setTimeout(() => { if (!diceActive) playNextDice(); }, 250);
+  } else {
+    flushVictory();
+  }
+}
+
+function dismissDiceTray() {
+  const a = diceActive;
+  if (!a) {
+    $("dice-tray").classList.add("hidden");
+    return;
+  }
+  // A tap while dice are still rolling skips to the result instead of hiding it.
+  if (!a.settledAttack || (a.roll.counterRoll && !a.settledCounter)) {
+    skipDiceToResult(a);
+    return;
+  }
+  endDice(a, diceQueue.length === 0);
+}
+
+function skipDiceToResult(a) {
+  clearDiceTimers(a);
+  const roll = a.roll;
+  const tray = $("dice-tray");
+  const row = $("dice-att-row");
+  if (row) row.innerHTML = diceFacesHtml(roll.attRoll, true);
+  const res = $("dice-att-res");
+  if (res) res.innerHTML = resultWords(roll.attRoll);
+  tray.classList.add("settled");
+  a.settledAttack = true;
+  if (roll.counterRoll) {
+    const blk = $("dice-counter-block");
+    if (blk) blk.classList.remove("hidden");
+    const crow = $("dice-ctr-row");
+    if (crow) crow.innerHTML = diceFacesHtml(roll.counterRoll, true);
+    const cres = $("dice-ctr-res");
+    if (cres) cres.innerHTML = "Counter: " + resultWords(roll.counterRoll);
+    a.settledCounter = true;
+  }
+  if (roll.fxId != null && scene3d) scene3d.finishAttackFx(roll.fxId);
+  scheduleDiceEnd(a);
+}
+
+function resetDiceTray() {
+  if (diceActive) clearDiceTimers(diceActive);
+  diceActive = null;
+  diceQueue = [];
+  $("dice-tray").classList.add("hidden");
+}
+
+let pendingVictory = false;
+function flushVictory() {
+  if (!pendingVictory) return;
+  pendingVictory = false;
+  if (engine && engine.winner !== null) $("victory-modal").classList.remove("hidden");
 }
 
 function resolveStackClick() {
@@ -654,6 +827,7 @@ function scheduleAiTurn() {
 
   aiTimer = setTimeout(() => {
     if (engine.winner !== null || engine.activePlayer !== 1) return;
+    if (diceTrayBusy() && !waitingForInstantResponse) { scheduleAiTurn(); return; }
     clearUndo();
     const prevPhase = engine.phase;
     const prevDiceTs = engine.lastDiceRoll?.ts || 0;
@@ -783,7 +957,7 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btn-resolve-stack").addEventListener("click", resolveStackClick);
   $("btn-undo").addEventListener("click", performUndo);
   $("btn-cam").addEventListener("click", () => scene3d.resetCamera());
-  $("dice-tray").addEventListener("click", () => $("dice-tray").classList.add("hidden"));
+  $("dice-tray").addEventListener("click", dismissDiceTray);
 
   $("btn-log").addEventListener("click", () => $("log-drawer").classList.toggle("hidden"));
   $("btn-close-log").addEventListener("click", () => $("log-drawer").classList.add("hidden"));

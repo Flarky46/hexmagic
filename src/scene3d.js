@@ -112,6 +112,18 @@ export class HexScene3D {
     this.scene.add(this.unitGroup, this.stackGroup, this.vfxGroup, this.towerGroup);
 
     this.towerRefs = [null, null];
+    this.unitViews = new Map();
+    this.ghosts = new Map();
+    this.fxTweens = [];
+    this.pendingAttacks = new Map();
+    this.fxEngine = null;
+    this.fxRestoredAt = 0;
+    this.fxLayer = document.getElementById("fx-layer");
+    if (!this.fxLayer) {
+      this.fxLayer = document.createElement("div");
+      this.fxLayer.id = "fx-layer";
+      document.body.appendChild(this.fxLayer);
+    }
     this.vfxParticles = [];
     this.animatedUnits = [];
     this.animatedStack = [];
@@ -492,9 +504,37 @@ export class HexScene3D {
       }
     }
 
+    // Presentation cues recorded by the engine since the last sync
+    const fxEvents = engine.fxEvents ? engine.fxEvents.splice(0) : [];
+    const freshGame = this.fxEngine !== engine || this.fxRestoredAt !== (engine.restoredAt || 0);
+    if (freshGame) {
+      this.fxEngine = engine;
+      this.fxRestoredAt = engine.restoredAt || 0;
+      this.clearFx();
+    }
+    const pendingDeaths = new Set();
+    if (!freshGame) {
+      for (const ev of fxEvents) {
+        if (ev.type === "attack") {
+          if (ev.defDied && ev.targetUnitId != null) pendingDeaths.add(ev.targetUnitId);
+          if (ev.attDied) pendingDeaths.add(ev.attackerId);
+        }
+      }
+    }
+    const liveIds = new Set(engine.units.map(u => u.id));
+    const oldViews = this.unitViews || new Map();
+
     // Rebuild units
     while (this.unitGroup.children.length) this.unitGroup.remove(this.unitGroup.children[0]);
     this.animatedUnits = [];
+    this.unitViews = new Map();
+    // Units that vanished: keep a ghost so they can visibly fall/fade (held until dice settle for combat deaths)
+    for (const [id, view] of oldViews.entries()) {
+      if (liveIds.has(id)) continue;
+      if (this.ghosts.has(id)) continue;
+      this.vfxGroup.add(view.group);
+      this.ghosts.set(id, { group: view.group, c: view.c, r: view.r, held: pendingDeaths.has(id) });
+    }
     for (const u of engine.units) {
       const pos = hexToWorld(u.c, u.r);
       const canActNow =
@@ -509,8 +549,12 @@ export class HexScene3D {
         );
       const model = this.buildUnitModel(u, engine.getUnitPower(u), engine.getUnitToughness(u), canActNow);
       model.position.set(pos.x, HEX_H / 2, pos.z);
+      model.userData.unitId = u.id;
       this.unitGroup.add(model);
+      this.unitViews.set(u.id, { group: model, c: u.c, r: u.r });
     }
+
+    if (!freshGame) this.playFxEvents(fxEvents);
 
     // Rebuild 3D Spell Stack totems
     while (this.stackGroup.children.length) this.stackGroup.remove(this.stackGroup.children[0]);
@@ -588,6 +632,280 @@ export class HexScene3D {
     this.resetCamera();
   }
 
+
+  // ---------- Presentation animations (no effect on rules) ----------
+  clearFx() {
+    for (const g of this.ghosts.values()) this.vfxGroup.remove(g.group);
+    this.ghosts.clear();
+    this.fxTweens = [];
+    this.pendingAttacks.clear();
+    if (this.fxLayer) this.fxLayer.innerHTML = "";
+  }
+
+  addTween(dur, update, done) {
+    this.fxTweens.push({ t0: performance.now(), dur, update, done });
+  }
+
+  updateFxTweens() {
+    const now = performance.now();
+    for (let i = this.fxTweens.length - 1; i >= 0; i--) {
+      const tw = this.fxTweens[i];
+      const k = Math.min(1, (now - tw.t0) / tw.dur);
+      try { tw.update(k); } catch (e) { /* visual only */ }
+      if (k >= 1) {
+        this.fxTweens.splice(i, 1);
+        if (tw.done) { try { tw.done(); } catch (e) { /* visual only */ } }
+      }
+    }
+  }
+
+  hexScreen(c, r, y = 1.6) {
+    const v = hexToWorld(c, r);
+    v.y = y;
+    v.project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + ((v.x + 1) / 2) * rect.width,
+      y: rect.top + ((-v.y + 1) / 2) * rect.height,
+    };
+  }
+
+  floatText(c, r, text, cls = "", delay = 0) {
+    if (!this.fxLayer) return;
+    const el = document.createElement("div");
+    el.className = ("dmg-float " + cls).trim();
+    el.textContent = text;
+    const p = this.hexScreen(c, r, 1.9);
+    el.style.left = p.x + "px";
+    el.style.top = p.y + "px";
+    el.style.animationDelay = delay + "ms";
+    this.fxLayer.appendChild(el);
+    setTimeout(() => el.remove(), 1200 + delay);
+  }
+
+  flashObject(root, color = 0xff3b3b, times = 3) {
+    if (!root) return;
+    const mats = [];
+    root.traverse(o => {
+      if (o.isMesh && o.material && !Array.isArray(o.material) && o.material.emissive) {
+        mats.push({ m: o.material, e: o.material.emissive.getHex(), i: o.material.emissiveIntensity });
+      }
+    });
+    if (!mats.length) return;
+    this.addTween(480, (k) => {
+      const on = k < 1 && Math.floor(k * times * 2) % 2 === 0;
+      for (const x of mats) {
+        if (on) { x.m.emissive.setHex(color); x.m.emissiveIntensity = 1.8; }
+        else { x.m.emissive.setHex(x.e); x.m.emissiveIntensity = x.i; }
+      }
+    }, () => {
+      for (const x of mats) { x.m.emissive.setHex(x.e); x.m.emissiveIntensity = x.i; }
+    });
+  }
+
+  shakeObject(group) {
+    if (!group) return;
+    const bx = group.position.x;
+    this.addTween(420, (k) => {
+      group.position.x = bx + Math.sin(k * Math.PI * 6) * 0.13 * (1 - k);
+    }, () => { group.position.x = bx; });
+  }
+
+  viewGroup(id) {
+    const v = this.unitViews.get(id);
+    if (v) return v.group;
+    const g = this.ghosts.get(id);
+    return g ? g.group : null;
+  }
+
+  lunge(attackerId, fromHex, toHex, ranged) {
+    const obj = this.viewGroup(attackerId);
+    if (!obj || !fromHex || !toHex) return;
+    const a = hexToWorld(fromHex.c, fromHex.r);
+    const b = hexToWorld(toHex.c, toHex.r);
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const frac = ranged ? 0.12 : 0.45;
+    const baseY = obj.position.y;
+    this.flashObject(obj, 0xfff7ae, 1);
+    this.addTween(ranged ? 300 : 380, (k) => {
+      const wave = k < 0.4 ? k / 0.4 : 1 - (k - 0.4) / 0.6;
+      obj.position.x = a.x + dx * frac * wave;
+      obj.position.z = a.z + dz * frac * wave;
+      obj.position.y = baseY + (ranged ? 0 : 0.18 * wave);
+    }, () => {
+      obj.position.x = a.x; obj.position.z = a.z; obj.position.y = baseY;
+    });
+    if (ranged) this.spawnShot(fromHex, toHex);
+  }
+
+  spawnShot(fromHex, toHex) {
+    const a = hexToWorld(fromHex.c, fromHex.r);
+    const b = hexToWorld(toHex.c, toHex.r);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.13, 8, 8), new THREE.MeshBasicMaterial({ color: 0xfde047 }));
+    mesh.position.set(a.x, 1.0, a.z);
+    this.vfxGroup.add(mesh);
+    this.addTween(220, (k) => {
+      mesh.position.set(a.x + (b.x - a.x) * k, 1.0 + Math.sin(k * Math.PI) * 0.4, a.z + (b.z - a.z) * k);
+    }, () => { this.vfxGroup.remove(mesh); mesh.material.dispose(); });
+  }
+
+  slideUnit(unitId, from, to) {
+    const v = this.unitViews.get(unitId);
+    if (!v || !from || from.c == null) return;
+    const obj = v.group;
+    const a = hexToWorld(from.c, from.r);
+    const b = hexToWorld(to.c, to.r);
+    const baseY = obj.position.y;
+    obj.position.x = a.x; obj.position.z = a.z;
+    this.addTween(300, (k) => {
+      const e = 1 - Math.pow(1 - k, 3);
+      obj.position.x = a.x + (b.x - a.x) * e;
+      obj.position.z = a.z + (b.z - a.z) * e;
+      obj.position.y = baseY + Math.sin(k * Math.PI) * 0.22;
+    }, () => { obj.position.x = b.x; obj.position.z = b.z; obj.position.y = baseY; });
+  }
+
+  releaseGhost(id, delay = 0) {
+    const g = this.ghosts.get(id);
+    if (!g) return;
+    g.held = false;
+    g.scheduled = true;
+    setTimeout(() => this.fadeGhost(id), delay);
+  }
+
+  fadeGhost(id) {
+    const g = this.ghosts.get(id);
+    if (!g || g.fading) return;
+    g.fading = true;
+    const grp = g.group;
+    const mats = [];
+    grp.traverse(o => {
+      const ms = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (const m of ms) {
+        m.transparent = true;
+        mats.push({ m, o: m.opacity });
+      }
+    });
+    const y0 = grp.position.y;
+    const dir = Math.random() < 0.5 ? 1 : -1;
+    this.addTween(620, (k) => {
+      grp.rotation.z = dir * k * 1.45;
+      grp.position.y = y0 - k * 0.35;
+      for (const x of mats) x.m.opacity = x.o * (1 - k);
+    }, () => {
+      this.vfxGroup.remove(grp);
+      this.ghosts.delete(id);
+    });
+  }
+
+  hitTower(owner, c, r, amount, hpAfter, delay = 0) {
+    setTimeout(() => {
+      const ref = this.towerRefs[owner];
+      if (ref) {
+        this.flashObject(ref.grp, amount > 0 ? 0xff3b3b : 0xffffff, 3);
+        if (amount > 0) this.shakeObject(ref.grp);
+      }
+      this.spawnBurst(c, r, amount > 0 ? 0xef4444 : 0x94a3b8);
+      if (amount > 0) {
+        this.floatText(c, r, "-" + amount, "tower-hit");
+        if (hpAfter != null) this.floatText(c, r, Math.max(0, hpAfter) + " HP left", "hp-left", 280);
+      } else {
+        this.floatText(c, r, "MISS", "miss");
+      }
+    }, delay);
+  }
+
+  hitUnit(unitId, c, r, amount, opts = {}) {
+    const delay = opts.delay || 0;
+    const label = opts.label || null;
+    setTimeout(() => {
+      const grp = this.viewGroup(unitId);
+      if (amount > 0) {
+        this.flashObject(grp, 0xff3b3b, 3);
+        this.shakeObject(grp);
+        this.spawnBurst(c, r, 0xf97316);
+        this.floatText(c, r, "-" + amount, "unit-hit");
+        if (label) this.floatText(c, r, label, "hp-left", 260);
+      } else {
+        this.floatText(c, r, "MISS", "miss");
+      }
+    }, delay);
+  }
+
+  playFxEvents(events) {
+    const combatDeaths = new Set();
+    for (const ev of events) {
+      if (ev.type === "attack") {
+        if (ev.defDied && ev.targetUnitId != null) combatDeaths.add(ev.targetUnitId);
+        if (ev.attDied) combatDeaths.add(ev.attackerId);
+      }
+    }
+    for (const ev of events) {
+      if (ev.type === "move") {
+        this.slideUnit(ev.unitId, ev.from, ev.to);
+      } else if (ev.type === "damage") {
+        if (ev.kind === "tower") this.hitTower(ev.owner, ev.c, ev.r, ev.amount, ev.hpAfter);
+        else this.hitUnit(ev.unitId, ev.c, ev.r, ev.amount);
+      } else if (ev.type === "death") {
+        if (!combatDeaths.has(ev.unitId)) this.releaseGhost(ev.unitId, 260);
+      } else if (ev.type === "attack") {
+        const hasCounter = ev.counterDmg != null;
+        this.pendingAttacks.set(ev.fxId, { ev, attackDone: false, counterDone: !hasCounter });
+        // Safety: if the dice UI never reports back, play the impact anyway.
+        setTimeout(() => this.finishAttackFx(ev.fxId), 7000);
+      }
+    }
+    for (const [id, g] of this.ghosts.entries()) {
+      if (!g.held && !g.fading && !g.scheduled) this.releaseGhost(id, 200);
+    }
+  }
+
+  // Called by the dice tray when the attack dice settle
+  onAttackDiceSettled(fxId) {
+    const p = this.pendingAttacks.get(fxId);
+    if (!p || p.attackDone) return;
+    p.attackDone = true;
+    const ev = p.ev;
+    const ranged = ev.attackerHex && ev.targetHex && hexDist(ev.attackerHex, ev.targetHex) > 1;
+    this.lunge(ev.attackerId, ev.attackerHex, ev.targetHex, ranged);
+    const impactDelay = 160;
+    if (ev.targetKind === "tower") {
+      this.hitTower(ev.targetOwner, ev.targetHex.c, ev.targetHex.r, ev.dmg, ev.hpAfter, impactDelay);
+    } else {
+      this.hitUnit(ev.targetUnitId, ev.targetHex.c, ev.targetHex.r, ev.dmg, { delay: impactDelay, label: ev.lethal && ev.dmg > 0 ? "Deathtouch" : null });
+      if (ev.defDied) setTimeout(() => this.releaseGhost(ev.targetUnitId, 420), impactDelay);
+      if (ev.trample) this.hitTower(ev.trample.owner, ev.trample.c, ev.trample.r, ev.trample.amount, ev.trample.hpAfter, impactDelay + 350);
+    }
+    if (p.counterDone) this.completeAttack(fxId);
+  }
+
+  // Called by the dice tray when the counter-strike dice settle
+  onCounterDiceSettled(fxId) {
+    const p = this.pendingAttacks.get(fxId);
+    if (!p || p.counterDone) return;
+    p.counterDone = true;
+    const ev = p.ev;
+    if (!p.attackDone) this.onAttackDiceSettled(fxId);
+    this.lunge(ev.targetUnitId, ev.targetHex, ev.attackerHex, false);
+    this.hitUnit(ev.attackerId, ev.attackerHex.c, ev.attackerHex.r, ev.counterDmg || 0, { delay: 160 });
+    if (ev.attDied) setTimeout(() => this.releaseGhost(ev.attackerId, 460), 160);
+    this.completeAttack(fxId);
+  }
+
+  finishAttackFx(fxId) {
+    const p = this.pendingAttacks.get(fxId);
+    if (!p) return;
+    if (!p.attackDone) this.onAttackDiceSettled(fxId);
+    if (!p.counterDone) this.onCounterDiceSettled(fxId);
+    this.completeAttack(fxId);
+  }
+
+  completeAttack(fxId) {
+    const p = this.pendingAttacks.get(fxId);
+    if (!p || !p.attackDone || !p.counterDone) return;
+    this.pendingAttacks.delete(fxId);
+  }
+
   animate() {
     requestAnimationFrame(() => this.animate());
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -632,6 +950,8 @@ export class HexScene3D {
         this.vfxParticles.splice(i, 1);
       }
     }
+
+    this.updateFxTweens();
 
     this.controls.update();
     this.renderer.render(this.scene, this.camera);

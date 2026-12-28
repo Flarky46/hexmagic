@@ -120,7 +120,7 @@ function scryfallToHexCard(data) {
     const power = Math.max(0, parseInt(data.power, 10) || 1);
     const toughness = Math.max(1, parseInt(data.toughness, 10) || 1);
     const kws = [];
-    for (const kw of ["flying", "reach", "haste", "vigilance", "first strike", "deathtouch", "lifelink", "trample", "defender"]) {
+    for (const kw of ["flying", "reach", "haste", "vigilance", "first strike", "deathtouch", "lifelink", "trample", "defender", "hexproof", "shroud", "menace", "flash"]) {
       if (oracle.includes(kw) || (data.keywords || []).some(k => k.toLowerCase() === kw)) {
         kws.push(kw.replace(" ", "_"));
       }
@@ -248,4 +248,49 @@ export async function importMoxfieldList(rawText, onProgress) {
     for (let i = 0; i < qty; i++) deck.push({ ...card, keywords: [...(card.keywords || [])] });
   }
   return deck;
+}
+
+
+// Detect a Moxfield deck URL and extract its public ID
+export function extractMoxfieldId(text) {
+  const m = text.trim().match(/moxfield\.com\/decks\/([A-Za-z0-9_-]+)/i);
+  return m ? m[1] : null;
+}
+
+// Try fetching a Moxfield deck by URL; if Moxfield blocks browser CORS/403, throw a helpful error
+export async function importMoxfieldUrl(url, onProgress) {
+  const deckId = extractMoxfieldId(url);
+  if (!deckId) throw new Error("Not a valid Moxfield deck URL.");
+  if (onProgress) onProgress(0, 1, "Checking Moxfield URL...");
+  // Moxfield's API blocks direct browser requests (HTTP 403 / no CORS header).
+  // Fail cleanly with instructions to paste the exported list instead of logging a browser CORS error.
+  const e = new Error(
+    "Moxfield blocks direct URL fetches from browser apps (no CORS access). Open your deck on Moxfield → More → Export → Copy for MTGO/Arena, then paste the card list here instead."
+  );
+  e.code = "MOXFIELD_BLOCKED";
+  throw e;
+
+  // Convert Moxfield JSON mainboard/commanders into text lines and reuse importMoxfieldList
+  const lines = [];
+  const boards = [data?.boards?.mainboard?.cards, data?.boards?.commanders?.cards, data?.mainboard, data?.commanders];
+  for (const b of boards) {
+    if (!b || typeof b !== "object") continue;
+    for (const entry of Object.values(b)) {
+      const qty = entry?.quantity || 1;
+      const name = entry?.card?.name;
+      if (name) lines.push(`${qty} ${name}`);
+    }
+  }
+  if (lines.length === 0) throw new Error("No cards found in Moxfield deck response.");
+  return importMoxfieldList(lines.join("\n"), onProgress);
+}
+
+// Unified importer: accepts either a Moxfield URL or a pasted Moxfield/Arena/MTGO decklist
+export async function importDeckInput(rawText, onProgress) {
+  const trimmed = (rawText || "").trim();
+  if (!trimmed) return null;
+  if (extractMoxfieldId(trimmed) && !trimmed.includes("\n")) {
+    return importMoxfieldUrl(trimmed, onProgress);
+  }
+  return importMoxfieldList(trimmed, onProgress);
 }

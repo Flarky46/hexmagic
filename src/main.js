@@ -1,7 +1,7 @@
-// HexMagic UI & Game Loop Controller
-import { buildPreconDeck, fetchScryfallCard, getCachedImage, importMoxfieldList } from "./cards.js";
+// HexMagic UI & Game Loop Controller (Play vs Gameboy)
+import { buildPreconDeck, fetchScryfallCard, getCachedImage, importDeckInput } from "./cards.js";
 import { HexMagicEngine } from "./engine.js";
-import { HexScene3D } from "./scene3d.js";
+import { HexScene3D, hexToWorld } from "./scene3d.js";
 
 let engine = null;
 let scene3d = null;
@@ -9,29 +9,56 @@ let selectedHandIdx = null;
 let selectedUnitId = null;
 let aiTimer = null;
 let diceHideTimer = null;
+let undoStack = [];
+let waitingForInstantResponse = null; // null | { kind: "stack" | "before_combat" }
+
 let currentDeck1 = buildPreconDeck("Gruul Aggro");
 let currentDeck2 = buildPreconDeck("Azorius Control");
 let currentMode = "ai";
 
 const $ = (id) => document.getElementById(id);
 
+function clearUndo() {
+  undoStack = [];
+}
+
+function pushUndo() {
+  if (!engine || engine.winner !== null) return;
+  if (engine.mode === "ai" && engine.activePlayer !== 0) return;
+  undoStack.push(engine.snapshot());
+  if (undoStack.length > 20) undoStack.shift();
+}
+
+function performUndo() {
+  if (undoStack.length === 0 || !engine) return;
+  if (aiTimer) clearTimeout(aiTimer);
+  waitingForInstantResponse = null;
+  selectedHandIdx = null;
+  selectedUnitId = null;
+  const snap = undoStack.pop();
+  engine.restore(snap);
+  $("inspector").classList.add("hidden");
+  render();
+}
+
 function initGame(deck1, deck2, mode) {
   if (aiTimer) clearTimeout(aiTimer);
   selectedHandIdx = null;
   selectedUnitId = null;
+  waitingForInstantResponse = null;
+  clearUndo();
   engine = new HexMagicEngine(deck1, deck2, mode);
   $("victory-modal").classList.add("hidden");
   $("dice-tray").classList.add("hidden");
   $("inspector").classList.add("hidden");
-  $("btn-mode").textContent = mode === "ai" ? "🤖 vs AI" : "👥 Hotseat";
-  $("p2-name").textContent = mode === "ai" ? "AI Tower" : "P2 Tower";
+  $("p1-name").textContent = mode === "ai" ? "You" : "Player 1";
+  $("p2-name").textContent = mode === "ai" ? "Gameboy" : "Player 2";
   preloadVisibleImages();
   render();
 }
 
 function getViewingPlayer() {
   if (engine.mode === "ai") return 0;
-  // In hotseat, if stack has priority for opponent, let them view their hand to cast Instants
   return engine.stack.length > 0 ? engine.priorityPlayer : engine.activePlayer;
 }
 
@@ -71,7 +98,7 @@ function computeHighlights() {
     const u = engine.units.find(x => x.id === selectedUnitId);
     if (u) {
       hl[`${u.c},${u.r}`] = "selected";
-      if (u.owner === engine.activePlayer && engine.stack.length === 0) {
+      if (u.owner === engine.activePlayer && engine.stack.length === 0 && (engine.mode !== "ai" || u.owner === 0)) {
         if (engine.phase === "MOVE") {
           for (const h of engine.getReachableHexes(u)) hl[`${h.c},${h.r}`] = "move";
         } else if (engine.phase === "COMBAT") {
@@ -83,11 +110,123 @@ function computeHighlights() {
   return hl;
 }
 
-function showHint(msg) {
+function setHint(text, { urgent = false, actions = [] } = {}) {
   const el = $("hint-banner");
-  if (!msg) { el.classList.add("hidden"); return; }
-  el.textContent = msg;
+  const txt = $("hint-text");
+  const act = $("hint-actions");
+  if (!text) {
+    el.classList.add("hidden");
+    el.classList.remove("urgent");
+    act.innerHTML = "";
+    return;
+  }
+  txt.textContent = text;
+  el.classList.toggle("urgent", urgent);
+  act.innerHTML = "";
+  for (const a of actions) {
+    const btn = document.createElement("button");
+    btn.className = a.cls || "btn-accent";
+    btn.textContent = a.label;
+    btn.addEventListener("click", a.onClick);
+    act.appendChild(btn);
+  }
   el.classList.remove("hidden");
+}
+
+function computeAutoHint() {
+  if (engine.winner !== null) return null;
+
+  // Priority 1: Instant response prompt during Gameboy's turn or Stack
+  if (waitingForInstantResponse) {
+    if (waitingForInstantResponse.kind === "stack" && engine.stack.length > 0) {
+      const top = engine.stack[engine.stack.length - 1];
+      return {
+        text: `⚡ ${engine.players[top.caster].name} cast ${top.card.name}! Tap a glowing Instant to respond, or let it resolve.`,
+        urgent: true,
+        actions: [{ label: "✓ Let Resolve", cls: "btn-accent", onClick: passInstantResponse }],
+      };
+    }
+    if (waitingForInstantResponse.kind === "before_combat") {
+      return {
+        text: "⚡ Gameboy is entering Combat! Tap a glowing Instant to respond, or continue.",
+        urgent: true,
+        actions: [{ label: "✓ Continue", cls: "btn-accent", onClick: passInstantResponse }],
+      };
+    }
+  }
+
+  // Priority 2: Card selected in hand
+  const viewer = getViewingPlayer();
+  if (selectedHandIdx !== null) {
+    const card = engine.players[viewer].hand[selectedHandIdx];
+    if (card) {
+      const actions = [{ label: "Cancel", cls: "btn-mini", onClick: () => { selectedHandIdx = null; render(); } }];
+      if (card.effect === "counter" || card.effect === "draw") {
+        actions.unshift({
+          label: `Cast ${card.name}`,
+          cls: "btn-accent",
+          onClick: () => confirmInstantOrSelfSpell(viewer, selectedHandIdx),
+        });
+        return { text: `Ready to cast ${card.name} (${card.cmc} mana).`, actions };
+      }
+      const verb = (card.type === "creature" || card.type === "planeswalker" || card.type === "artifact") ? "deploy" : "target";
+      return { text: `Tap a glowing hex on the board to ${verb} ${card.name}.`, actions };
+    }
+  }
+
+  // Priority 3: Gameboy thinking
+  if (engine.mode === "ai" && engine.activePlayer === 1) {
+    return { text: `🤖 Gameboy is taking its ${engine.phase} phase...` };
+  }
+
+  // Priority 4: Stack waiting on Player 1's own spell
+  if (engine.stack.length > 0) {
+    const top = engine.stack[engine.stack.length - 1];
+    return {
+      text: `⚡ ${top.card.name} is on the Stack.`,
+      actions: [{ label: "Resolve", cls: "btn-accent", onClick: resolveStackClick }],
+    };
+  }
+
+  // Priority 5: Clear guided phase hints for Player 1
+  if (engine.phase === "MAIN1" || engine.phase === "MAIN2") {
+    const p = engine.players[viewer];
+    const hasLand = !p.landPlayedThisTurn && p.hand.some(c => c.type === "land");
+    if (hasLand) return { text: "Tap a glowing Land in your hand to play it, then cast spells or advance." };
+    const canCast = p.hand.some(c => c.type !== "land" && c.cmc <= p.mana && engine.getValidSpellTargets(viewer, c).length > 0);
+    if (canCast) return { text: "Tap a glowing card in your hand to cast it, or advance to the next phase." };
+    return { text: engine.phase === "MAIN1" ? "Tap Move → to move your units." : "Tap End Turn → to pass to Gameboy." };
+  }
+
+  if (engine.phase === "MOVE") {
+    if (selectedUnitId !== null) {
+      const u = engine.units.find(x => x.id === selectedUnitId);
+      if (u && u.owner === viewer) {
+        return { text: `Tap a glowing blue hex to move ${u.card.name} (2 hexes = Charge 2+!).` };
+      }
+    }
+    const readyMovers = engine.units.filter(u => u.owner === viewer && u.isCombatant && !u.sick && !u.tapped && !u.pacified && u.moveLeft > 0);
+    if (readyMovers.length > 0) {
+      return { text: `Tap a green-ringed unit on the board to move (${readyMovers.length} ready), or tap Combat →.` };
+    }
+    return { text: "No units left to move. Tap Combat → to attack!" };
+  }
+
+  if (engine.phase === "COMBAT") {
+    if (selectedUnitId !== null) {
+      const u = engine.units.find(x => x.id === selectedUnitId);
+      if (u && u.owner === viewer) {
+        return { text: `Tap a red-highlighted target to attack with ${u.card.name}!` };
+      }
+    }
+    const readyAtt = engine.units.filter(u => u.owner === viewer && u.isCombatant && !u.sick && !u.tapped && !u.pacified && !u.attacked && engine.getAttackableTargets(u).length > 0);
+    if (readyAtt.length > 0) {
+      return { text: `Tap a green-ringed unit to attack (${readyAtt.length} ready), or tap Main 2 →.` };
+    }
+    return { text: "No attacks available. Tap Main 2 → to continue." };
+  }
+
+  return null;
 }
 
 function render() {
@@ -102,217 +241,283 @@ function render() {
   $("p1-pill").classList.toggle("active-turn", engine.activePlayer === 0);
   $("p2-pill").classList.toggle("active-turn", engine.activePlayer === 1);
 
-  $("turn-label").textContent = `Turn ${engine.turn} · ${engine.players[engine.activePlayer].name}`;
+  const turnWho = engine.mode === "ai"
+    ? (engine.activePlayer === 0 ? "Your Turn" : "Gameboy")
+    : engine.players[engine.activePlayer].name;
+  $("turn-label").textContent = `Turn ${engine.turn} · ${turnWho}`;
   document.querySelectorAll("#phase-pills span").forEach(sp => {
     sp.classList.toggle("active", sp.dataset.p === engine.phase);
   });
 
+  // Undo button state
+  $("btn-undo").disabled = undoStack.length === 0 || (engine.mode === "ai" && engine.activePlayer === 1) || engine.winner !== null;
+
   // Next phase button label
   const nextBtn = $("btn-next");
-  if (engine.mode === "ai" && engine.activePlayer === 1) {
-    nextBtn.textContent = "AI Thinking...";
+  if (waitingForInstantResponse) {
+    nextBtn.textContent = waitingForInstantResponse.kind === "stack" ? "✓ Let Resolve" : "✓ Continue";
+    nextBtn.disabled = false;
+  } else if (engine.mode === "ai" && engine.activePlayer === 1) {
+    nextBtn.textContent = "Gameboy...";
     nextBtn.disabled = true;
   } else {
-    nextBtn.disabled = false;
-    nextBtn.textContent = engine.phase === "MAIN2" ? "End Turn ↻" : "Next Phase →";
+    nextBtn.disabled = engine.winner !== null;
+    const labels = { MAIN1: "Move →", MOVE: "Combat →", COMBAT: "Main 2 →", MAIN2: "End Turn →" };
+    nextBtn.textContent = engine.stack.length > 0 ? "Resolve Stack" : (labels[engine.phase] || "Next →");
   }
 
   // Stack panel
-  const stackEl = $("stack-panel");
+  const sp = $("stack-panel");
   if (engine.stack.length > 0) {
-    stackEl.classList.remove("hidden");
-    $("stack-items").innerHTML = engine.stack.slice().reverse().map((s, i) => `
-      <div class="stack-item">
-        <span>${i === 0 ? "▶ " : ""}${s.card.name}</span>
-        <span style="color:#c084fc">${engine.players[s.caster].name}</span>
-      </div>
-    `).join("");
+    sp.classList.remove("hidden");
+    $("stack-items").innerHTML = engine.stack.slice().reverse().map((it, idx) =>
+      `<div class="stack-item"><strong>#${engine.stack.length - idx} ${it.card.name}</strong><br/><span style="color:#cbd5e1">${engine.players[it.caster].name}</span></div>`
+    ).join("");
   } else {
-    stackEl.classList.add("hidden");
+    sp.classList.add("hidden");
   }
 
-  // Log
-  $("log-lines").innerHTML = engine.log.slice(0, 12).map(l => `<div>${l}</div>`).join("");
+  // Readable Log
+  $("log-lines").innerHTML = engine.log.slice(0, 40).map(l => `<div>${l}</div>`).join("");
 
-  // Contextual hint
-  const viewer = getViewingPlayer();
-  if (selectedHandIdx !== null) {
-    const c = engine.players[viewer].hand[selectedHandIdx];
-    showHint(c ? `Casting ${c.name}: Tap a highlighted hex to target (or tap card again to cancel).` : "");
-  } else if (engine.stack.length > 0) {
-    showHint("Spell on Stack! Respond with an Instant or tap Resolve Top.");
-  } else if (engine.activePlayer === viewer && engine.phase === "MOVE") {
-    showHint("Movement Phase: Tap a friendly unit, then tap a green hex (Move 2).");
-  } else if (engine.activePlayer === viewer && engine.phase === "COMBAT") {
-    showHint("Combat Phase: Tap a ready unit, then tap an orange target to roll d6s!");
-  } else {
-    showHint("");
-  }
+  // Guided Hint Banner
+  const hint = computeAutoHint();
+  if (hint) setHint(hint.text, hint);
+  else setHint("");
 
+  // Hand & 3D Scene
   renderHand();
   scene3d.syncState(engine, computeHighlights());
 
   // Victory check
   if (engine.winner !== null) {
-    $("victory-title").textContent = `🏆 ${engine.players[engine.winner].name} Wins!`;
-    $("victory-sub").textContent = `Enemy Tower destroyed on Turn ${engine.turn}.`;
+    if (aiTimer) clearTimeout(aiTimer);
+    waitingForInstantResponse = null;
+    const winP = engine.players[engine.winner];
+    $("victory-title").textContent = engine.mode === "ai"
+      ? (engine.winner === 0 ? "🏆 You Beat Gameboy!" : "🤖 Gameboy Wins!")
+      : `🏆 ${winP.name} Wins!`;
+    $("victory-sub").textContent = `Match finished on Turn ${engine.turn}. Your Tower: ${Math.max(0, p1.hp)} HP · ${p2.name}'s Tower: ${Math.max(0, p2.hp)} HP.`;
     $("victory-modal").classList.remove("hidden");
   }
+}
+
+function isCardPlayableNow(playerIdx, card) {
+  if (engine.winner !== null) return false;
+  const p = engine.players[playerIdx];
+  if (card.type === "land") {
+    return playerIdx === engine.activePlayer && (engine.phase === "MAIN1" || engine.phase === "MAIN2") && !p.landPlayedThisTurn && engine.stack.length === 0;
+  }
+  if (p.mana < card.cmc) return false;
+  const isInstant = card.type === "instant" || (card.keywords || []).includes("flash");
+  if (!isInstant) {
+    if (playerIdx !== engine.activePlayer) return false;
+    if (engine.phase !== "MAIN1" && engine.phase !== "MAIN2") return false;
+    if (engine.stack.length > 0) return false;
+  }
+  return engine.getValidSpellTargets(playerIdx, card).length > 0;
 }
 
 function renderHand() {
   const viewer = getViewingPlayer();
   const p = engine.players[viewer];
-  $("hand-title").textContent = `${p.name} Hand (${p.hand.length}) · Mana: ${p.mana}`;
+  $("hand-title").textContent = `${viewer === 0 && engine.mode === "ai" ? "Your" : p.name + "'s"} Hand (${p.hand.length}) · Mana: ${p.mana}`;
 
   const wrap = $("hand-cards");
   wrap.innerHTML = "";
   p.hand.forEach((card, idx) => {
+    const playable = isCardPlayableNow(viewer, card);
     const tile = document.createElement("div");
-    tile.className = "card-tile";
-
-    const canPlayLand = card.type === "land" && viewer === engine.activePlayer && !p.landPlayedThisTurn && (engine.phase === "MAIN1" || engine.phase === "MAIN2") && engine.stack.length === 0;
-    const isInstant = card.type === "instant";
-    const canCast = card.type !== "land" && p.mana >= card.cmc &&
-      (isInstant || (viewer === engine.activePlayer && (engine.phase === "MAIN1" || engine.phase === "MAIN2") && engine.stack.length === 0)) &&
-      engine.getValidSpellTargets(viewer, card).length > 0;
-
-    if (canPlayLand || canCast) tile.classList.add("playable");
-    if (selectedHandIdx === idx) tile.classList.add("selected");
+    const isInstantHighlight = playable && waitingForInstantResponse && card.type === "instant";
+    tile.className = "card-tile"
+      + (isInstantHighlight ? " instant-ready" : (playable ? " playable" : " unplayable"))
+      + (selectedHandIdx === idx ? " selected" : "");
 
     const imgUrl = getCachedImage(card.name);
-    const pt = card.type === "creature" ? `${card.power}/${card.toughness}` : (card.type === "planeswalker" ? `PW ${card.loyalty}` : "");
+    const ptHtml = card.type === "creature"
+      ? `<span class="card-pt">${card.power}/${card.toughness}</span>`
+      : (card.type === "planeswalker" ? `<span class="card-pt">PW ${card.loyalty || card.toughness}</span>` : "");
 
     tile.innerHTML = `
-      ${imgUrl ? `<img class="c-art" src="${imgUrl}" alt="" />` : ""}
-      <div class="c-top">
-        <div class="c-name">${card.name}</div>
-        ${card.type !== "land" ? `<div class="c-cost">${card.cmc}</div>` : ""}
+      ${imgUrl ? `<img class="card-bg" src="${imgUrl}" alt="" />` : ""}
+      <div class="card-top">
+        <span class="card-name">${card.name}</span>
+        ${card.type !== "land" ? `<span class="card-cmc">${card.cmc}</span>` : ""}
       </div>
-      <div class="c-bot">
-        <span class="c-type">${card.type}</span>
-        ${pt ? `<span class="c-pt">${pt}</span>` : ""}
+      <div class="card-foot">
+        <span class="card-type">${card.type}</span>
+        ${ptHtml}
       </div>
     `;
-
     tile.addEventListener("click", () => onHandCardClick(idx));
     wrap.appendChild(tile);
   });
 }
 
-function showInspector(card, unit = null) {
-  const insp = $("inspector");
-  insp.classList.remove("hidden");
-  const imgUrl = getCachedImage(card.name);
-  $("insp-img-wrap").innerHTML = imgUrl ? `<img src="${imgUrl}" alt="${card.name}" />` : "";
-  if (!imgUrl) {
-    fetchScryfallCard(card.name).then(res => {
-      if (res.imageUrl && !insp.classList.contains("hidden")) {
-        $("insp-img-wrap").innerHTML = `<img src="${res.imageUrl}" alt="${card.name}" />`;
-      }
-    });
+function confirmInstantOrSelfSpell(viewer, idx) {
+  const card = engine.players[viewer].hand[idx];
+  if (!card) return;
+  if (card.effect === "counter") {
+    pushUndo();
+    const res = engine.castSpell(viewer, idx, { kind: "stack" });
+    if (res.ok) {
+      selectedHandIdx = null;
+      afterPlayerCast();
+    }
+  } else if (card.effect === "draw") {
+    pushUndo();
+    const res = engine.castSpell(viewer, idx, { kind: "self", c: engine.players[viewer].tower.c, r: engine.players[viewer].tower.r });
+    if (res.ok) {
+      selectedHandIdx = null;
+      afterPlayerCast();
+    }
   }
-
-  let statsHtml = `<strong>${card.name}</strong> (${card.type}, CMC ${card.cmc})<br/>`;
-  if (unit && unit.isCombatant) {
-    const p = engine.getUnitPower(unit), t = engine.getUnitToughness(unit);
-    statsHtml += `P/T: ${p}/${t - unit.damage} · Move: ${unit.moveLeft}/${unit.move} · Range: ${unit.range}<br/>`;
-    if (unit.keywords.length) statsHtml += `Keywords: ${unit.keywords.join(", ")}<br/>`;
-    if (unit.sick) statsHtml += `<em>Summoning Sick</em><br/>`;
-    if (unit.movedDist >= 2) statsHtml += `<span style="color:#facc15">⚡ CHARGED (2+ to hit!)</span><br/>`;
-  } else {
-    statsHtml += `${card.text || ""}`;
-  }
-  $("insp-meta").innerHTML = statsHtml;
-
-  const act = $("insp-actions");
-  act.innerHTML = "";
-  if (unit && unit.owner === engine.activePlayer && !unit.sick && !unit.tapped && unit.keywords.includes("mana_dork")) {
-    const btn = document.createElement("button");
-    btn.className = "btn-mini";
-    btn.textContent = "💧 Tap for +1 Mana";
-    btn.onclick = () => { engine.tapManaDork(unit.id); render(); showInspector(card, unit); };
-    act.appendChild(btn);
-  }
-}
-
-function showDiceTray(roll) {
-  const el = $("dice-tray");
-  const fmtDie = (d) => `<div class="die ${d.crit ? "crit" : d.hit ? "hit" : ""}">${d.val}${d.crit ? "★" : ""}</div>`;
-  let html = `
-    <div class="dice-title">🎲 ${roll.attackerName} → ${roll.targetName} ${roll.charged ? "⚡ CHARGE (2+)" : roll.isRanged ? "◎ RANGED (4+)" : "(3+)"}</div>
-    <div class="dice-row">${roll.attRoll.dice.map(fmtDie).join("")}</div>
-    <div class="dice-sub"><strong>${roll.attRoll.dmg} Damage</strong> (${roll.attRoll.hits} hits${roll.attRoll.crits ? `, ${roll.attRoll.crits} crit!` : ""})</div>
-  `;
-  if (roll.counterRoll) {
-    html += `
-      <div class="dice-sub" style="margin-top:6px;color:#fca5a5">Counter-Strike (3+):</div>
-      <div class="dice-row">${roll.counterRoll.dice.map(fmtDie).join("")}</div>
-      <div class="dice-sub"><strong>${roll.counterRoll.dmg} Counter Damage</strong></div>
-    `;
-  }
-  el.innerHTML = html;
-  el.classList.remove("hidden");
-  if (diceHideTimer) clearTimeout(diceHideTimer);
-  diceHideTimer = setTimeout(() => el.classList.add("hidden"), 4500);
 }
 
 function onHandCardClick(idx) {
+  if (engine.winner !== null) return;
   const viewer = getViewingPlayer();
   const card = engine.players[viewer].hand[idx];
   if (!card) return;
-  showInspector(card);
 
+  showInspectorForCard(card);
+
+  // If waiting on Gameboy (and not in an instant response window), only allow inspecting
+  if (engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse) return;
+
+  if (!isCardPlayableNow(viewer, card)) {
+    return;
+  }
+
+  // Land: play immediately on tap
   if (card.type === "land") {
+    pushUndo();
     const res = engine.playLand(viewer, idx);
-    if (!res.ok) showHint(res.reason);
-    selectedHandIdx = null;
-    render();
+    if (res.ok) {
+      selectedHandIdx = null;
+      $("inspector").classList.add("hidden");
+      render();
+    }
     return;
   }
 
-  // Toggle selection
+  // Tapping already-selected card cancels selection (or confirms self/counter spell)
   if (selectedHandIdx === idx) {
-    selectedHandIdx = null;
-    render();
+    if (card.effect === "counter" || card.effect === "draw") {
+      confirmInstantOrSelfSpell(viewer, idx);
+    } else {
+      selectedHandIdx = null;
+      render();
+    }
     return;
   }
 
-  // Immediate self/stack spells (Counterspell, Opt)
-  if (card.effect === "counter" || card.effect === "draw") {
-    const res = engine.castSpell(viewer, idx, { kind: card.effect === "counter" ? "stack" : "self" });
-    if (!res.ok) { showHint(res.reason); return; }
-    selectedHandIdx = null;
-    engine.aiMayRespondToStack();
-    render();
-    return;
-  }
-
-  const targets = engine.getValidSpellTargets(viewer, card);
-  if (targets.length === 0) {
-    showHint(`No valid target in Arcane Relay / Deployment Zone for ${card.name}.`);
-    return;
-  }
   selectedUnitId = null;
   selectedHandIdx = idx;
   render();
+}
+
+function afterPlayerCast() {
+  $("inspector").classList.add("hidden");
+  // If we responded during Gameboy's turn, clear the response pause and let Gameboy possibly respond too
+  if (waitingForInstantResponse) {
+    const kind = waitingForInstantResponse.kind;
+    waitingForInstantResponse = null;
+    if (engine.mode === "ai" && engine.aiMayRespondToStack(1)) {
+      clearUndo();
+    }
+    render();
+    // Auto-resolve the stack if Player 1 has no more playable instants, then resume Gameboy
+    scheduleStackOrAiResume(kind);
+    return;
+  }
+
+  // Player 1's own turn: let Gameboy respond on stack if it wants
+  if (engine.mode === "ai") {
+    const aiResponded = engine.aiMayRespondToStack(1);
+    if (aiResponded) {
+      clearUndo();
+      render();
+      // If Player 1 can counter back or respond, pause; otherwise auto-resolve cleanly
+      if (engine.getPlayableInstants(0).length > 0) {
+        waitingForInstantResponse = { kind: "stack" };
+        render();
+      } else {
+        aiTimer = setTimeout(() => {
+          while (engine.stack.length > 0 && engine.winner === null) engine.resolveTopOfStack();
+          render();
+        }, 750);
+      }
+      return;
+    }
+    // No AI response: auto-resolve Player 1's spell smoothly after brief visual totem flash
+    render();
+    aiTimer = setTimeout(() => {
+      if (engine.stack.length > 0 && engine.winner === null) {
+        engine.resolveTopOfStack();
+        render();
+      }
+    }, 420);
+  } else {
+    render();
+  }
+}
+
+function scheduleStackOrAiResume(prevKind) {
+  aiTimer = setTimeout(() => {
+    while (engine.stack.length > 0 && engine.winner === null) {
+      engine.resolveTopOfStack();
+    }
+    render();
+    if (engine.winner === null && engine.mode === "ai" && engine.activePlayer === 1) {
+      if (prevKind === "before_combat") {
+        // Now actually enter Gameboy's combat phase
+        scheduleAiTurn();
+      } else {
+        scheduleAiTurn();
+      }
+    }
+  }, 650);
+}
+
+function passInstantResponse() {
+  if (!waitingForInstantResponse) return;
+  const kind = waitingForInstantResponse.kind;
+  waitingForInstantResponse = null;
+  selectedHandIdx = null;
+
+  if (kind === "stack") {
+    while (engine.stack.length > 0 && engine.winner === null) {
+      engine.resolveTopOfStack();
+    }
+    render();
+    if (engine.winner === null && engine.mode === "ai" && engine.activePlayer === 1) {
+      scheduleAiTurn();
+    }
+  } else if (kind === "before_combat") {
+    render();
+    if (engine.winner === null && engine.mode === "ai" && engine.activePlayer === 1) {
+      scheduleAiTurn();
+    }
+  }
 }
 
 function onHexClick(c, r) {
   if (engine.winner !== null) return;
   const viewer = getViewingPlayer();
 
-  // 1. Casting a selected spell from hand
+  // 1. Casting a selected card onto a target hex
   if (selectedHandIdx !== null) {
     const card = engine.players[viewer].hand[selectedHandIdx];
     const targets = engine.getValidSpellTargets(viewer, card);
     const match = targets.find(t => t.c === c && t.r === r);
     if (match) {
+      pushUndo();
       const res = engine.castSpell(viewer, selectedHandIdx, match);
-      if (!res.ok) showHint(res.reason);
-      else engine.aiMayRespondToStack();
-      selectedHandIdx = null;
-      render();
+      if (res.ok) {
+        selectedHandIdx = null;
+        afterPlayerCast();
+      }
       return;
     } else {
       selectedHandIdx = null;
@@ -321,23 +526,32 @@ function onHexClick(c, r) {
     }
   }
 
-  // 2. Unit action (Move or Attack)
-  if (selectedUnitId !== null && engine.activePlayer === viewer && engine.stack.length === 0) {
-    const u = engine.units.find(x => x.id === selectedUnitId);
-    if (u && u.owner === viewer) {
+  // If Gameboy is thinking, allow inspecting units only
+  if (engine.mode === "ai" && engine.activePlayer === 1) {
+    const u = engine.getUnitAt(c, r);
+    if (u) showInspectorForUnit(u);
+    return;
+  }
+
+  // 2. Unit action (Move / Attack)
+  if (selectedUnitId !== null && engine.stack.length === 0) {
+    const sel = engine.units.find(x => x.id === selectedUnitId);
+    if (sel && sel.owner === engine.activePlayer) {
       if (engine.phase === "MOVE") {
-        const mv = engine.moveUnit(u.id, c, r);
-        if (mv.ok) {
-          if (u.moveLeft <= 0) selectedUnitId = null;
+        const reach = engine.getReachableHexes(sel).find(h => h.c === c && h.r === r);
+        if (reach) {
+          pushUndo();
+          engine.moveUnit(sel.id, c, r);
+          if (sel.moveLeft <= 0) selectedUnitId = null;
           render();
           return;
         }
       } else if (engine.phase === "COMBAT") {
-        const tgts = engine.getAttackableTargets(u);
-        const hitTgt = tgts.find(t => t.c === c && t.r === r);
-        if (hitTgt) {
-          const res = engine.attackTarget(u.id, hitTgt);
-          if (res.ok && res.roll) showDiceTray(res.roll);
+        const tgt = engine.getAttackableTargets(sel).find(t => t.c === c && t.r === r);
+        if (tgt) {
+          clearUndo(); // Dice RNG revealed -> clear undo stack
+          const res = engine.attackTarget(sel.id, tgt);
+          if (res.ok) showDiceRoll(res.roll);
           selectedUnitId = null;
           render();
           return;
@@ -346,63 +560,233 @@ function onHexClick(c, r) {
     }
   }
 
-  // 3. Select/inspect unit on hex
-  const unit = engine.getUnitAt(c, r);
-  if (unit) {
-    selectedUnitId = unit.id;
-    showInspector(unit.card, unit);
+  // 3. Select/inspect unit on clicked hex
+  const u = engine.getUnitAt(c, r);
+  if (u) {
+    selectedUnitId = u.id;
+    showInspectorForUnit(u);
+    render();
   } else {
     selectedUnitId = null;
     $("inspector").classList.add("hidden");
+    render();
   }
-  render();
 }
 
-function scheduleAiIfNeeded() {
+function showInspectorForCard(card) {
+  const img = getCachedImage(card.name);
+  $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${card.name}" />` : "";
+  $("insp-meta").innerHTML = `<strong>${card.name}</strong> (${card.type}${card.cmc ? `, CMC ${card.cmc}` : ""})<br/>${card.text || ""}`;
+  $("insp-actions").innerHTML = "";
+  $("inspector").classList.remove("hidden");
+}
+
+function showInspectorForUnit(u) {
+  const img = getCachedImage(u.card.name);
+  $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${u.card.name}" />` : "";
+  const p = engine.getUnitPower(u), t = engine.getUnitToughness(u);
+  const status = [
+    u.sick ? "Summoning Sick" : "Ready",
+    u.tapped ? "Tapped" : null,
+    u.pacified ? "Pacified" : null,
+    u.movedDist >= 2 ? "CHARGED (2+)" : null,
+  ].filter(Boolean).join(" · ");
+  $("insp-meta").innerHTML = `
+    <strong>${u.card.name}</strong> (${engine.players[u.owner].name})<br/>
+    ${u.isCombatant ? `Stats: <strong>${p}/${t - u.damage}</strong> · Move ${u.moveLeft}/${u.move} · Range ${u.range}<br/>` : ""}
+    <em>${status}</em><br/>
+    ${u.card.text || ""}
+  `;
+
+  const acts = $("insp-actions");
+  acts.innerHTML = "";
+  if (u.owner === engine.activePlayer && (engine.mode !== "ai" || u.owner === 0) && !u.sick && !u.tapped && !u.pacified && u.keywords.includes("mana_dork") && (engine.phase === "MAIN1" || engine.phase === "MAIN2")) {
+    const btn = document.createElement("button");
+    btn.className = "btn-accent";
+    btn.textContent = "Tap: +1 Mana";
+    btn.onclick = () => { pushUndo(); engine.tapManaDork(u.id); render(); showInspectorForUnit(u); };
+    acts.appendChild(btn);
+  }
+  $("inspector").classList.remove("hidden");
+}
+
+function showDiceRoll(roll) {
+  if (!roll) return;
+  const tray = $("dice-tray");
+  const modeTag = roll.isRanged ? "Ranged 4+" : (roll.charged ? "⚡ CHARGE 2+!" : "Melee 3+");
+  const renderDice = (r) => r.dice.map(d =>
+    `<span class="die ${d.crit ? "crit" : (d.hit ? "hit" : "")}">${d.val}</span>`
+  ).join("");
+
+  let html = `
+    <div class="dice-title">${roll.attackerName} → ${roll.targetName} (${modeTag})</div>
+    <div class="dice-row">${renderDice(roll.attRoll)}</div>
+    <div class="dice-sub">Dealt <strong>${roll.attRoll.dmg} dmg</strong>${roll.attRoll.crits ? ` (${roll.attRoll.crits} Crit!)` : ""}${roll.attRoll.lethal ? " · ☠ Deathtouch!" : ""}</div>
+  `;
+  if (roll.counterRoll) {
+    html += `
+      <div class="dice-sub" style="margin-top:6px;color:#fca5a5;">Counter-Strike (3+):</div>
+      <div class="dice-row">${renderDice(roll.counterRoll)}</div>
+      <div class="dice-sub">Counter dealt <strong>${roll.counterRoll.dmg} dmg</strong>${roll.counterRoll.lethal ? " · ☠ Deathtouch!" : ""}</div>
+    `;
+  }
+  tray.innerHTML = html;
+  tray.classList.remove("hidden");
+  if (diceHideTimer) clearTimeout(diceHideTimer);
+  diceHideTimer = setTimeout(() => tray.classList.add("hidden"), 5500);
+}
+
+function resolveStackClick() {
+  if (waitingForInstantResponse) {
+    passInstantResponse();
+    return;
+  }
+  engine.resolveTopOfStack();
+  render();
+  if (engine.mode === "ai" && engine.activePlayer === 1 && engine.winner === null) {
+    scheduleAiTurn();
+  }
+}
+
+function scheduleAiTurn() {
   if (aiTimer) clearTimeout(aiTimer);
   if (engine.winner !== null || engine.mode !== "ai" || engine.activePlayer !== 1) return;
+
   aiTimer = setTimeout(() => {
-    const res = engine.runAiPhaseStep();
-    if (engine.lastDiceRoll && Date.now() - engine.lastDiceRoll.ts < 300) {
-      showDiceTray(engine.lastDiceRoll);
+    if (engine.winner !== null || engine.activePlayer !== 1) return;
+    clearUndo();
+    const prevPhase = engine.phase;
+    const prevDiceTs = engine.lastDiceRoll?.ts || 0;
+    const res = engine.runAiPhaseStep(1);
+    if (engine.lastDiceRoll && engine.lastDiceRoll.ts !== prevDiceTs) {
+      showDiceRoll(engine.lastDiceRoll);
     }
-    preloadVisibleImages();
+
+    // 1. Gameboy cast a spell -> check if Player 1 has a playable Instant!
+    if (res === "cast" && engine.stack.length > 0) {
+      render();
+      if (engine.getPlayableInstants(0).length > 0) {
+        waitingForInstantResponse = { kind: "stack" };
+        render();
+        return; // Pause for Player 1 to respond or tap Let Resolve!
+      }
+      // Player 1 has no playable instant -> resolve smoothly after a short beat
+      aiTimer = setTimeout(() => {
+        if (engine.stack.length > 0 && engine.winner === null) {
+          engine.resolveTopOfStack();
+          render();
+        }
+        if (engine.winner === null && engine.activePlayer === 1) scheduleAiTurn();
+      }, 650);
+      return;
+    }
+
+    // 2. Gameboy just finished MOVE and entered COMBAT -> offer Player 1 an Instant window if they have one!
+    if (prevPhase === "MOVE" && engine.phase === "COMBAT" && engine.winner === null) {
+      if (engine.getPlayableInstants(0).length > 0) {
+        waitingForInstantResponse = { kind: "before_combat" };
+        render();
+        return;
+      }
+    }
+
     render();
     if (engine.winner === null && engine.activePlayer === 1) {
-      // Slightly longer pause when AI puts a spell on the stack so player can respond!
-      aiTimer = setTimeout(scheduleAiIfNeeded, res === "cast" ? 950 : 480);
+      scheduleAiTurn();
+    } else if (engine.winner === null && engine.activePlayer === 0) {
+      preloadVisibleImages();
+      render();
     }
-  }, 420);
+  }, 560);
 }
 
-// Wire buttons
+// Wire up UI events
 window.addEventListener("DOMContentLoaded", () => {
   scene3d = new HexScene3D($("canvas-wrap"), onHexClick);
 
+  // Helper for automated UI verification (maps hex coords to screen coords for real mouse clicks)
+  window.__hexmagic = {
+    getEngine: () => engine,
+    hexToScreen: (c, r) => {
+      const v = hexToWorld(c, r);
+      v.y = 0.14;
+      v.project(scene3d.camera);
+      const rect = scene3d.renderer.domElement.getBoundingClientRect();
+      return {
+        x: rect.left + ((v.x + 1) / 2) * rect.width,
+        y: rect.top + ((-v.y + 1) / 2) * rect.height,
+      };
+    },
+  };
+
   $("btn-next").addEventListener("click", () => {
+    if (waitingForInstantResponse) {
+      passInstantResponse();
+      return;
+    }
+    if (engine.winner !== null) return;
     selectedHandIdx = null;
     selectedUnitId = null;
+    $("inspector").classList.add("hidden");
+    if (engine.stack.length > 0) {
+      resolveStackClick();
+      return;
+    }
+
+    const prevPhase = engine.phase;
+    pushUndo();
+
+    // Before Player 1's COMBAT, let Gameboy cast an instant removal/burn if it wants!
+    if (engine.mode === "ai" && engine.activePlayer === 0 && prevPhase === "MOVE") {
+      engine.nextPhase(); // enters COMBAT
+      if (engine.aiMayCastOpponentTurnInstant("before_combat", 1)) {
+        clearUndo();
+        render();
+        if (engine.getPlayableInstants(0).length > 0) {
+          waitingForInstantResponse = { kind: "stack" };
+          render();
+        } else {
+          aiTimer = setTimeout(() => {
+            while (engine.stack.length > 0 && engine.winner === null) engine.resolveTopOfStack();
+            render();
+          }, 700);
+        }
+        return;
+      }
+      render();
+      return;
+    }
+
+    // End of Player 1's turn (MAIN2 -> Gameboy): let Gameboy cast end-of-turn instant (Opt / Burn)
+    if (engine.mode === "ai" && engine.activePlayer === 0 && prevPhase === "MAIN2") {
+      if (engine.aiMayCastOpponentTurnInstant("end_of_turn", 1)) {
+        clearUndo();
+        while (engine.stack.length > 0 && engine.winner === null) engine.resolveTopOfStack();
+      }
+      clearUndo();
+      engine.nextPhase();
+      render();
+      if (engine.winner === null && engine.activePlayer === 1) {
+        scheduleAiTurn();
+      }
+      return;
+    }
+
     engine.nextPhase();
-    preloadVisibleImages();
     render();
-    scheduleAiIfNeeded();
+    if (engine.mode === "ai" && engine.activePlayer === 1 && engine.winner === null) {
+      clearUndo();
+      scheduleAiTurn();
+    }
   });
 
-  $("btn-resolve-stack").addEventListener("click", () => {
-    engine.resolveTopOfStack();
-    preloadVisibleImages();
-    render();
-    scheduleAiIfNeeded();
-  });
+  $("btn-resolve-stack").addEventListener("click", resolveStackClick);
+  $("btn-undo").addEventListener("click", performUndo);
+  $("btn-cam").addEventListener("click", () => scene3d.resetCamera());
+  $("dice-tray").addEventListener("click", () => $("dice-tray").classList.add("hidden"));
 
-  $("btn-mode").addEventListener("click", () => {
-    currentMode = currentMode === "ai" ? "hotseat" : "ai";
-    initGame(currentDeck1, currentDeck2, currentMode);
-  });
-
-  $("btn-cam").addEventListener("click", () => {
-    scene3d.resetCamera(window.innerWidth < window.innerHeight);
-  });
+  $("btn-log").addEventListener("click", () => $("log-drawer").classList.toggle("hidden"));
+  $("btn-close-log").addEventListener("click", () => $("log-drawer").classList.add("hidden"));
 
   $("btn-toggle-hand").addEventListener("click", () => {
     const d = $("hand-drawer");
@@ -410,13 +794,19 @@ window.addEventListener("DOMContentLoaded", () => {
     $("btn-toggle-hand").textContent = d.classList.contains("collapsed") ? "▲ Show" : "▼ Hide";
   });
 
-  $("btn-close-insp").addEventListener("click", () => {
-    $("inspector").classList.add("hidden");
+  $("btn-close-insp").addEventListener("click", () => $("inspector").classList.add("hidden"));
+  $("btn-decks").addEventListener("click", () => {
+    $("sel-mode").value = currentMode;
+    $("import-status").textContent = "";
+    $("import-status").classList.remove("err");
+    $("deck-modal").classList.remove("hidden");
   });
-
-  $("btn-decks").addEventListener("click", () => $("deck-modal").classList.remove("hidden"));
   $("btn-rules").addEventListener("click", () => $("rules-modal").classList.remove("hidden"));
   $("btn-rematch").addEventListener("click", () => initGame(currentDeck1, currentDeck2, currentMode));
+  $("btn-change-decks").addEventListener("click", () => {
+    $("victory-modal").classList.add("hidden");
+    $("deck-modal").classList.remove("hidden");
+  });
 
   document.querySelectorAll("[data-close]").forEach(btn => {
     btn.addEventListener("click", () => $(btn.dataset.close).classList.add("hidden"));
@@ -426,33 +816,41 @@ window.addEventListener("DOMContentLoaded", () => {
     const status = $("import-status");
     const btn = $("btn-start-decks");
     btn.disabled = true;
+    status.classList.remove("err");
     try {
       const p1Txt = $("txt-p1-import").value.trim();
       const p2Txt = $("txt-p2-import").value.trim();
+      currentMode = $("sel-mode").value;
+
       if (p1Txt) {
-        currentDeck1 = await importMoxfieldList(p1Txt, (i, n, name) => {
-          status.textContent = `Importing P1 (${i}/${n}): ${name}...`;
+        currentDeck1 = await importDeckInput(p1Txt, (i, n, name) => {
+          status.textContent = `Importing Your Deck (${i}/${n}): ${name}...`;
         });
       } else {
         currentDeck1 = buildPreconDeck($("sel-p1-deck").value);
       }
+
       if (p2Txt) {
-        currentDeck2 = await importMoxfieldList(p2Txt, (i, n, name) => {
-          status.textContent = `Importing P2 (${i}/${n}): ${name}...`;
+        currentDeck2 = await importDeckInput(p2Txt, (i, n, name) => {
+          status.textContent = `Importing Gameboy's Deck (${i}/${n}): ${name}...`;
         });
       } else {
         currentDeck2 = buildPreconDeck($("sel-p2-deck").value);
       }
-      if (currentDeck1.length < 7 || currentDeck2.length < 7) {
+
+      if (!currentDeck1 || currentDeck1.length < 7 || !currentDeck2 || currentDeck2.length < 7) {
+        status.classList.add("err");
         status.textContent = "Each deck needs at least 7 cards.";
         btn.disabled = false;
         return;
       }
+
       status.textContent = "";
       $("deck-modal").classList.add("hidden");
       initGame(currentDeck1, currentDeck2, currentMode);
     } catch (e) {
-      status.textContent = "Import error: " + e.message;
+      status.classList.add("err");
+      status.textContent = e.message || "Import failed.";
     } finally {
       btn.disabled = false;
     }

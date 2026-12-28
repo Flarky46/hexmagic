@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⬡</text></svg>" />
-  <title>HexMagic — 3D MTG Tabletop Wargame Prototype</title>
-  <script type="module" crossorigin src="./assets/index-CBAVzIiZ.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DAX3MB5v.css">
+  <title>HexMagic — Play vs Gameboy</title>
+  <script type="module" crossorigin src="./assets/index-mVIM_CVl.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BSzYF4Ss.css">
 </head>
 <body>
   <div id="app">
@@ -15,12 +15,12 @@
     <!-- Top HUD -->
     <header id="hud-top">
       <div class="player-pill p1" id="p1-pill">
-        <div class="p-name">P1 Tower</div>
+        <div class="p-name" id="p1-name">You</div>
         <div class="p-stats"><span id="p1-hp">20</span> HP · <span id="p1-mana">0/0</span> Mana</div>
       </div>
 
       <div class="phase-center">
-        <div class="turn-label" id="turn-label">Turn 1 · Player 1</div>
+        <div class="turn-label" id="turn-label">Turn 1 · Your Turn</div>
         <div class="phase-pills" id="phase-pills">
           <span data-p="MAIN1">Main 1</span>
           <span data-p="MOVE">Move</span>
@@ -30,34 +30,38 @@
       </div>
 
       <div class="player-pill p2" id="p2-pill">
-        <div class="p-name" id="p2-name">AI Tower</div>
+        <div class="p-name" id="p2-name">Gameboy</div>
         <div class="p-stats"><span id="p2-hp">20</span> HP · <span id="p2-mana">0/0</span> Mana</div>
       </div>
     </header>
 
     <!-- Action Toolbar -->
     <div id="toolbar">
-      <button id="btn-mode" class="btn-ghost" title="Switch vs AI / 2P Hotseat">🤖 vs AI</button>
-      <button id="btn-decks" class="btn-ghost">📥 Decks / Moxfield</button>
-      <button id="btn-rules" class="btn-ghost">📖 Rules</button>
+      <button id="btn-undo" class="btn-ghost" title="Undo your last move" disabled>↩ Undo</button>
+      <button id="btn-log" class="btn-ghost" title="Toggle Game Log">📜 Log</button>
+      <button id="btn-decks" class="btn-ghost" title="New Game & Decks">🃏 Decks</button>
+      <button id="btn-rules" class="btn-ghost" title="Quick Rules">📖</button>
       <button id="btn-cam" class="btn-ghost" title="Reset Camera">🎥</button>
-      <button id="btn-next" class="btn-primary">Next Phase →</button>
+      <button id="btn-next" class="btn-primary">Move →</button>
     </div>
 
-    <!-- Context Hint Banner -->
-    <div id="hint-banner" class="hidden"></div>
+    <!-- Context Hint / Instant Response Banner -->
+    <div id="hint-banner" class="hidden">
+      <span id="hint-text"></span>
+      <span id="hint-actions"></span>
+    </div>
 
     <!-- Spell Stack Panel -->
     <div id="stack-panel" class="hidden">
       <div class="stack-header">
-        <span>⚡ SPELL STACK (LIFO)</span>
-        <button id="btn-resolve-stack" class="btn-accent">Resolve Top</button>
+        <span>⚡ SPELL STACK</span>
+        <button id="btn-resolve-stack" class="btn-accent">Let Resolve</button>
       </div>
       <div id="stack-items"></div>
     </div>
 
     <!-- Dice Tray Overlay -->
-    <div id="dice-tray" class="hidden"></div>
+    <div id="dice-tray" class="hidden" title="Tap to dismiss"></div>
 
     <!-- Card / Unit Inspector -->
     <div id="inspector" class="hidden">
@@ -67,15 +71,19 @@
       <div id="insp-actions"></div>
     </div>
 
-    <!-- Combat Log (collapsible) -->
-    <div id="log-box">
+    <!-- Readable Game Log Drawer (works on both mobile & desktop) -->
+    <div id="log-drawer" class="hidden">
+      <div class="log-head">
+        <span>📜 Battle Log</span>
+        <button id="btn-close-log" class="btn-mini">✕</button>
+      </div>
       <div id="log-lines"></div>
     </div>
 
     <!-- Bottom Hand Drawer -->
     <section id="hand-drawer">
       <div id="hand-handle">
-        <span id="hand-title">Hand (7) · Tap a card to play</span>
+        <span id="hand-title">Your Hand (7) · Mana: 0</span>
         <button id="btn-toggle-hand" class="btn-mini">▼ Hide</button>
       </div>
       <div id="hand-cards"></div>
@@ -86,63 +94,76 @@
       <div class="modal-card">
         <h2 id="victory-title">Victory!</h2>
         <p id="victory-sub"></p>
-        <button id="btn-rematch" class="btn-primary">Play Again</button>
+        <div class="modal-foot" style="justify-content:center;gap:8px;">
+          <button id="btn-rematch" class="btn-primary">Play Again</button>
+          <button id="btn-change-decks" class="btn-ghost">Change Decks</button>
+        </div>
       </div>
     </div>
 
-    <!-- Deck / Moxfield Import Modal -->
+    <!-- New Game / Deck & Moxfield Import Modal -->
     <div id="deck-modal" class="modal hidden">
       <div class="modal-card modal-wide">
         <div class="modal-head">
-          <h2>Decks & Moxfield Import</h2>
+          <h2>New Game &amp; Decks</h2>
           <button class="btn-mini" data-close="deck-modal">✕</button>
         </div>
+
+        <div class="mode-row">
+          <label>Opponent Mode</label>
+          <select id="sel-mode">
+            <option value="ai">🤖 Play vs Gameboy (AI)</option>
+            <option value="hotseat">👥 2-Player Hotseat (Same Device)</option>
+          </select>
+        </div>
+
         <div class="deck-grid">
           <div class="deck-col">
-            <label>Player 1 Precon</label>
+            <label>Your Built-in Deck</label>
             <select id="sel-p1-deck">
-              <option value="Gruul Aggro">Gruul Aggro (R/G Creatures & Burn)</option>
-              <option value="Azorius Control">Azorius Control (U/W Spells & Flyers)</option>
-              <option value="Rakdos Midrange">Rakdos Midrange (B/R Deathtouch & PW)</option>
+              <option value="Gruul Aggro">Gruul Aggro (R/G Creatures &amp; Burn)</option>
+              <option value="Azorius Control">Azorius Control (U/W Spells &amp; Flyers)</option>
+              <option value="Rakdos Midrange">Rakdos Midrange (B/R Deathtouch &amp; PW)</option>
             </select>
-            <label>Or Paste Moxfield List (Player 1)</label>
-            <textarea id="txt-p1-import" rows="6" placeholder="4 Lightning Bolt&#10;4 Llanowar Elves&#10;4 Goblin Guide&#10;12 Mountain&#10;12 Forest"></textarea>
+            <label>Or Paste Moxfield URL / Decklist (Your Deck)</label>
+            <textarea id="txt-p1-import" rows="5" placeholder="Paste a Moxfield URL (https://moxfield.com/decks/...) or card list:&#10;4 Lightning Bolt&#10;4 Goblin Guide&#10;20 Mountain"></textarea>
           </div>
           <div class="deck-col">
-            <label>Player 2 / AI Precon</label>
+            <label>Gameboy's Built-in Deck</label>
             <select id="sel-p2-deck">
-              <option value="Azorius Control" selected>Azorius Control (U/W Spells & Flyers)</option>
-              <option value="Gruul Aggro">Gruul Aggro (R/G Creatures & Burn)</option>
-              <option value="Rakdos Midrange">Rakdos Midrange (B/R Deathtouch & PW)</option>
+              <option value="Azorius Control" selected>Azorius Control (U/W Spells &amp; Flyers)</option>
+              <option value="Rakdos Midrange">Rakdos Midrange (B/R Deathtouch &amp; PW)</option>
+              <option value="Gruul Aggro">Gruul Aggro (R/G Creatures &amp; Burn)</option>
             </select>
-            <label>Or Paste Moxfield List (Player 2 / AI)</label>
-            <textarea id="txt-p2-import" rows="6" placeholder="Leave blank to use selected precon above..."></textarea>
+            <label>Or Paste Moxfield URL / Decklist (Gameboy's Deck)</label>
+            <textarea id="txt-p2-import" rows="5" placeholder="Optional: paste a Moxfield URL or card list for Gameboy..."></textarea>
           </div>
         </div>
+        <p class="import-note">Note: Moxfield often blocks direct URL fetches from the browser. If a URL is blocked, open your deck on Moxfield → <strong>More → Export → Copy for MTGO/Arena</strong> and paste the list above.</p>
         <div id="import-status" class="import-status"></div>
         <div class="modal-foot">
-          <button id="btn-start-decks" class="btn-primary">Load Decks & Start New Game</button>
+          <button id="btn-start-decks" class="btn-primary">Start New Game</button>
         </div>
       </div>
     </div>
 
     <!-- Quick Rules Modal -->
     <div id="rules-modal" class="modal hidden">
-      <div class="modal-card modal-wide">
+      <div class="modal-card">
         <div class="modal-head">
           <h2>HexMagic Quick Rules</h2>
           <button class="btn-mini" data-close="rules-modal">✕</button>
         </div>
         <div class="rules-body">
-          <p><strong>Goal:</strong> Destroy the enemy <strong>Tower (20 HP)</strong> on the 7×5 hex grid.</p>
           <ul>
-            <li><strong>Mana & Lands:</strong> Play 1 Land per turn (adds a crystal to your Tower). Teal midfield <strong>Leyline hexes</strong> grant +1 mana while occupied!</li>
-            <li><strong>Deployment & 3D Models:</strong> Creatures, Planeswalkers, Shrines, and Relics deploy within <strong>2 hexes of your Tower</strong> (or adjacent to a friendly Planeswalker).</li>
-            <li><strong>Arcane Relay (Spells):</strong> Sorceries & Instants target within <strong>4 hexes of your Tower</strong> or <strong>3 hexes of a friendly unit</strong>. Counterspells are Global!</li>
-            <li><strong>Spell Stack:</strong> Cast spells appear as glowing 3D Spell Totems on the Stack. Tap <em>Resolve Top</em> or respond with an Instant!</li>
-            <li><strong>Movement (Move 2):</strong> Moving adjacent to an enemy triggers <strong>Zone of Control</strong> (stops movement unless Flying).</li>
-            <li><strong>d6 Power Pool Combat:</strong> Roll <strong>Power</strong> d6s! Melee hits on <strong>3+</strong> (<strong>2+ if Charged 2 hexes!</strong>), Ranged (Range 2) hits on <strong>4+</strong> with no counter-strike. <strong>Natural 6s Crit for 2 damage!</strong></li>
-            <li><strong>Tower Garrison:</strong> Ground units defending adjacent to their own Tower can intercept Flyers. Lifelink heals up to 20 HP max.</li>
+            <li><strong>Goal:</strong> Destroy Gameboy's Tower (20 HP).</li>
+            <li><strong>Turn Flow:</strong> Main 1 → Move → Combat → Main 2.</li>
+            <li><strong>Deploy:</strong> Creatures deploy within 2 hexes of your Tower (or adjacent to your Planeswalker).</li>
+            <li><strong>Leylines (Teal Hexes):</strong> Hold a Leyline at the start of your turn for +1 bonus mana.</li>
+            <li><strong>Move (2 hexes):</strong> Ground units stop when stepping adjacent to an enemy (Zone of Control). Flyers ignore ZOC. Moving 2 hexes grants <strong>Charge (2+ to hit!)</strong>.</li>
+            <li><strong>Combat Dice (d6):</strong> Roll dice equal to Power. Melee hits on <strong>3+</strong> (<strong>2+</strong> on Charge). Ranged (2 hexes) hits on <strong>4+</strong> with no counter-strike. <strong>Every 6 Crits for 2 dmg!</strong></li>
+            <li><strong>Tower Garrison:</strong> Ground defenders adjacent to their own Tower can intercept &amp; counter-strike Flyers.</li>
+            <li><strong>Instants &amp; Stack:</strong> When Gameboy casts a spell or enters Combat, you'll get a prompt if you have a playable Instant!</li>
           </ul>
         </div>
       </div>

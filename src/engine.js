@@ -1,6 +1,8 @@
-// HexMagic Core Game Engine (v4 Final Ruleset)
+// HexMagic Core Game Engine (v4 Final Ruleset, 20 HP)
 // 7x5 hex grid, Towers at (0,2) and (6,2), 20 HP, Leylines at (3,0) & (3,4)
 // d6 Power Pool: 3+ melee (2+ Charge!), 4+ ranged, 6s Crit for 2 dmg, Tower Garrison vs Flyers, Lifelink cap 20.
+
+import { runSmartAiStep, aiChooseStackResponse, aiChooseOpponentTurnInstant } from "./ai.js";
 
 export const COLS = 7;
 export const ROWS = 5;
@@ -44,6 +46,10 @@ function shuffle(arr) {
   return a;
 }
 
+function deepClone(obj) {
+  return JSON.parse(JSON.stringify(obj));
+}
+
 export class HexMagicEngine {
   constructor(deck1, deck2, mode = "ai") {
     this.mode = mode; // "ai" | "hotseat"
@@ -55,27 +61,61 @@ export class HexMagicEngine {
     this.nextStackId = 1;
 
     this.players = [
-      { id: 0, name: "Player 1", hp: 20, tower: P1_TOWER, deck: shuffle(deck1), hand: [], graveyard: [], lands: 0, mana: 0, landPlayedThisTurn: false, anthems: 0, manaRocks: 0 },
-      { id: 1, name: mode === "ai" ? "AI Opponent" : "Player 2", hp: 20, tower: P2_TOWER, deck: shuffle(deck2), hand: [], graveyard: [], lands: 0, mana: 0, landPlayedThisTurn: false, anthems: 0, manaRocks: 0 },
+      { id: 0, name: mode === "ai" ? "You" : "Player 1", hp: 20, tower: P1_TOWER, deck: shuffle(deck1), hand: [], graveyard: [], lands: 0, mana: 0, landPlayedThisTurn: false, anthems: 0, manaRocks: 0 },
+      { id: 1, name: mode === "ai" ? "Gameboy" : "Player 2", hp: 20, tower: P2_TOWER, deck: shuffle(deck2), hand: [], graveyard: [], lands: 0, mana: 0, landPlayedThisTurn: false, anthems: 0, manaRocks: 0 },
     ];
     for (const p of this.players) {
       for (let i = 0; i < 7; i++) if (p.deck.length) p.hand.push(p.deck.pop());
     }
 
     this.units = []; // Creatures, Planeswalkers, Shrines, Relics on the board
-    this.stack = []; // { id, caster, card, targetHex, targetUnitId, targetTower }
+    this.stack = []; // { id, caster, card, target }
     this.priorityPlayer = 0;
     this.log = [];
     this.lastDiceRoll = null; // For animated dice tray UI
     this.lastVfx = []; // { type: "burst"|"beam"|"hit", hex, color }
 
-    this.addLog("Game started! Destroy the enemy Tower (20 HP).");
+    this.addLog(`Match started vs ${this.players[1].name}! Destroy the enemy Tower (20 HP).`);
     this.startTurn(true);
+  }
+
+  snapshot() {
+    return deepClone({
+      turn: this.turn,
+      activePlayer: this.activePlayer,
+      phase: this.phase,
+      winner: this.winner,
+      nextUid: this.nextUid,
+      nextStackId: this.nextStackId,
+      players: this.players,
+      units: this.units,
+      stack: this.stack,
+      priorityPlayer: this.priorityPlayer,
+      log: this.log,
+      lastDiceRoll: this.lastDiceRoll,
+    });
+  }
+
+  restore(snap) {
+    const s = deepClone(snap);
+    this.turn = s.turn;
+    this.activePlayer = s.activePlayer;
+    this.phase = s.phase;
+    this.winner = s.winner;
+    this.nextUid = s.nextUid;
+    this.nextStackId = s.nextStackId;
+    this.players = s.players;
+    this.units = s.units;
+    this.stack = s.stack;
+    this.priorityPlayer = s.priorityPlayer;
+    this.log = s.log;
+    this.lastDiceRoll = s.lastDiceRoll;
+    this.lastVfx = [];
   }
 
   addLog(msg) {
     this.log.unshift(`[T${this.turn}] ${msg}`);
-    if (this.log.length > 40) this.log.pop();
+    if (this.log.length > 60) this.log.pop();
   }
 
   isTowerHex(c, r) {
@@ -90,8 +130,12 @@ export class HexMagicEngine {
     return this.isTowerHex(c, r) || !!this.getUnitAt(c, r);
   }
 
+  adjacentEnemyCount(owner, c, r) {
+    return this.units.filter(u => u.owner !== owner && u.isCombatant && !u.pacified && hexDist(u, { c, r }) === 1).length;
+  }
+
   hasAdjacentEnemy(owner, c, r) {
-    return this.units.some(u => u.owner !== owner && u.isCombatant && !u.pacified && hexDist(u, { c, r }) === 1);
+    return this.adjacentEnemyCount(owner, c, r) > 0;
   }
 
   inArcaneRelay(owner, hex) {
@@ -141,7 +185,7 @@ export class HexMagicEngine {
         if (visited.has(k) && visited.get(k) <= nd) continue;
         visited.set(k, nd);
 
-        const enemyAdjCount = this.units.filter(u => u.owner !== unit.owner && u.isCombatant && !u.pacified && hexDist(u, n) === 1).length;
+        const enemyAdjCount = this.adjacentEnemyCount(unit.owner, n.c, n.r);
         const stopsHere = !flying && (menace ? enemyAdjCount >= 2 : enemyAdjCount >= 1);
 
         if (!occ) out.push({ c: n.c, r: n.r, dist: nd });
@@ -152,7 +196,7 @@ export class HexMagicEngine {
   }
 
   getAttackableTargets(unit) {
-    if (!unit || !unit.isCombatant || unit.sick || unit.tapped || unit.pacified) return [];
+    if (!unit || !unit.isCombatant || unit.sick || unit.tapped || unit.pacified || unit.attacked) return [];
     const owner = unit.owner;
     const opp = this.players[1 - owner];
     const power = this.getUnitPower(unit);
@@ -182,6 +226,19 @@ export class HexMagicEngine {
 
   getUnitToughness(u) {
     return u.toughness + (u.tempBonus || 0) + (u.card.type === "creature" ? this.players[u.owner].anthems : 0);
+  }
+
+  getPlayableInstants(playerIdx) {
+    if (this.winner !== null) return [];
+    const p = this.players[playerIdx];
+    const out = [];
+    for (let i = 0; i < p.hand.length; i++) {
+      const c = p.hand[i];
+      if (c.type !== "instant" || c.cmc > p.mana) continue;
+      const tgts = this.getValidSpellTargets(playerIdx, c);
+      if (tgts.length > 0) out.push({ idx: i, card: c, targets: tgts });
+    }
+    return out;
   }
 
   startTurn(isFirstTurn = false) {
@@ -239,12 +296,20 @@ export class HexMagicEngine {
 
   tapManaDork(unitId) {
     const u = this.units.find(x => x.id === unitId);
-    if (!u || u.owner !== this.activePlayer || u.sick || u.tapped || !u.keywords.includes("mana_dork")) return { ok: false };
+    if (!u || u.owner !== this.activePlayer || u.sick || u.tapped || u.pacified || !u.keywords.includes("mana_dork")) return { ok: false };
     u.tapped = true;
     u.moveLeft = 0;
     this.players[u.owner].mana += 1;
     this.addLog(`${this.players[u.owner].name} tapped ${u.card.name} for +1 mana.`);
     return { ok: true };
+  }
+
+  canTargetUnit(casterIdx, u) {
+    if (!u.isCombatant) return false;
+    if (!this.inArcaneRelay(casterIdx, u)) return false;
+    if (u.keywords.includes("shroud")) return false;
+    if (u.owner !== casterIdx && u.keywords.includes("hexproof")) return false;
+    return true;
   }
 
   getValidSpellTargets(playerIdx, card) {
@@ -257,17 +322,17 @@ export class HexMagicEngine {
     }
     if (card.effect === "draw") return [{ kind: "self", c: this.players[playerIdx].tower.c, r: this.players[playerIdx].tower.r }];
     if (card.effect === "pump" || card.effect === "aura_pump") {
-      return this.units.filter(u => u.owner === playerIdx && u.isCombatant && this.inArcaneRelay(playerIdx, u)).map(u => ({ kind: "unit", c: u.c, r: u.r, unitId: u.id }));
+      return this.units.filter(u => u.owner === playerIdx && this.canTargetUnit(playerIdx, u)).map(u => ({ kind: "unit", c: u.c, r: u.r, unitId: u.id }));
     }
     if (card.effect === "exile_creature" || card.effect === "destroy_creature" || card.effect === "pacify") {
-      return this.units.filter(u => u.owner !== playerIdx && u.isCombatant && this.inArcaneRelay(playerIdx, u)).map(u => ({ kind: "unit", c: u.c, r: u.r, unitId: u.id }));
+      return this.units.filter(u => u.owner !== playerIdx && this.canTargetUnit(playerIdx, u)).map(u => ({ kind: "unit", c: u.c, r: u.r, unitId: u.id }));
     }
     if (card.effect === "burn") {
       const out = [];
       const opp = this.players[1 - playerIdx];
       if (this.inArcaneRelay(playerIdx, opp.tower)) out.push({ kind: "tower", c: opp.tower.c, r: opp.tower.r, owner: 1 - playerIdx });
       for (const u of this.units) {
-        if (u.isCombatant && this.inArcaneRelay(playerIdx, u)) out.push({ kind: "unit", c: u.c, r: u.r, unitId: u.id });
+        if (this.canTargetUnit(playerIdx, u)) out.push({ kind: "unit", c: u.c, r: u.r, unitId: u.id });
       }
       return out;
     }
@@ -289,7 +354,7 @@ export class HexMagicEngine {
     const card = p.hand[handIdx];
     if (!card || card.type === "land") return { ok: false, reason: "Invalid spell" };
 
-    const isInstant = card.type === "instant";
+    const isInstant = card.type === "instant" || (card.keywords || []).includes("flash");
     if (!isInstant) {
       if (playerIdx !== this.activePlayer) return { ok: false, reason: "Only Instants can be cast on opponent's turn." };
       if (this.phase !== "MAIN1" && this.phase !== "MAIN2") return { ok: false, reason: "Cast non-Instants in Main Phase." };
@@ -310,7 +375,7 @@ export class HexMagicEngine {
     };
     this.stack.push(item);
     this.priorityPlayer = 1 - playerIdx;
-    this.addLog(`${p.name} cast ${card.name} → placed on the Stack!`);
+    this.addLog(`${p.name} cast ${card.name} → on the Stack!`);
     return { ok: true, item };
   }
 
@@ -405,7 +470,8 @@ export class HexMagicEngine {
       if (u) {
         if (card.effect === "exile_creature") {
           const heal = this.getUnitPower(u);
-          opp.hp = Math.min(20, opp.hp + heal);
+          const ownerP = this.players[u.owner];
+          ownerP.hp = Math.min(20, ownerP.hp + heal);
         }
         this.units = this.units.filter(x => x.id !== u.id);
         this.players[u.owner].graveyard.push(u.card);
@@ -418,7 +484,7 @@ export class HexMagicEngine {
       if (target?.kind === "tower") {
         const tgtPlayer = this.players[target.owner];
         tgtPlayer.hp -= dmg;
-        this.addLog(`${card.name} dealt ${dmg} damage to ${tgtPlayer.name}'s Tower (${tgtPlayer.hp} HP)!`);
+        this.addLog(`${card.name} dealt ${dmg} damage to ${tgtPlayer.name}'s Tower (${Math.max(0, tgtPlayer.hp)} HP)!`);
         this.lastVfx.push({ type: "burst", hex: tgtPlayer.tower, color: 0xf97316 });
         if (tgtPlayer.hp <= 0) this.winner = 1 - tgtPlayer.id;
       } else {
@@ -462,9 +528,11 @@ export class HexMagicEngine {
     u.r = destR;
     u.moveLeft -= reach.dist;
     u.movedDist += reach.dist;
-    // ZOC stop
-    if (!u.keywords.includes("flying") && this.hasAdjacentEnemy(u.owner, u.c, u.r)) {
-      u.moveLeft = 0;
+    // ZOC stop (Menace requires 2+ adjacent enemies; Flying ignores ZOC)
+    if (!u.keywords.includes("flying")) {
+      const adj = this.adjacentEnemyCount(u.owner, u.c, u.r);
+      const stopped = u.keywords.includes("menace") ? adj >= 2 : adj >= 1;
+      if (stopped) u.moveLeft = 0;
     }
     this.addLog(`${u.card.name} moved to (${destC + 1},${destR + 1})${u.movedDist >= 2 ? " [CHARGED!]" : ""}.`);
     return { ok: true };
@@ -487,7 +555,7 @@ export class HexMagicEngine {
   attackTarget(unitId, target) {
     if (this.winner !== null || this.phase !== "COMBAT" || this.stack.length > 0) return { ok: false };
     const att = this.units.find(x => x.id === unitId);
-    if (!att || att.owner !== this.activePlayer || att.sick || att.tapped || att.pacified) return { ok: false };
+    if (!att || att.owner !== this.activePlayer || att.sick || att.tapped || att.pacified || att.attacked) return { ok: false };
 
     const valid = this.getAttackableTargets(att);
     const match = valid.find(t => t.kind === target.kind && t.c === target.c && t.r === target.r);
@@ -509,11 +577,11 @@ export class HexMagicEngine {
     let targetName = "";
 
     if (target.kind === "tower") {
-      targetName = `${opp.name}'s Tower`;
+      targetName = (opp.name === "You" ? "Your Tower" : `${opp.name}'s Tower`);
       opp.hp -= attRoll.dmg;
       if (att.keywords.includes("lifelink")) me.hp = Math.min(20, me.hp + attRoll.dmg);
       this.lastVfx.push({ type: "burst", hex: opp.tower, color: 0xef4444 });
-      this.addLog(`${att.card.name} ${charged ? "CHARGED " : ""}attacked ${targetName} for ${attRoll.dmg} dmg (${opp.hp} HP left)!`);
+      this.addLog(`${att.card.name} ${charged ? "CHARGED " : ""}attacked ${targetName} for ${attRoll.dmg} dmg (${Math.max(0, opp.hp)} HP left)!`);
       if (opp.hp <= 0) {
         this.winner = att.owner;
         this.addLog(`🏆 ${me.name} destroyed the enemy Tower and WINS!`);
@@ -552,7 +620,7 @@ export class HexMagicEngine {
         this.addLog(`${def.card.name} was destroyed!`);
         if (att.keywords.includes("trample") && excess > 0 && hexDist(def, opp.tower) === 1) {
           opp.hp -= excess;
-          this.addLog(`Trample dealt ${excess} excess damage to ${opp.name}'s Tower (${opp.hp} HP)!`);
+          this.addLog(`Trample dealt ${excess} excess damage to ${opp.name}'s Tower (${Math.max(0, opp.hp)} HP)!`);
           if (opp.hp <= 0) this.winner = att.owner;
         }
       }
@@ -565,6 +633,7 @@ export class HexMagicEngine {
 
     this.lastDiceRoll = {
       attackerName: att.card.name,
+      attackerOwner: att.owner,
       targetName,
       charged,
       isRanged,
@@ -596,114 +665,25 @@ export class HexMagicEngine {
     }
   }
 
-  // Simple AI step (called asynchronously with short delays so player watches AI play!)
-  aiMayRespondToStack() {
-    if (this.mode !== "ai" || this.stack.length === 0) return false;
-    const top = this.stack[this.stack.length - 1];
-    if (top.caster === 1) return false;
-    const ai = this.players[1];
-    const ctrIdx = ai.hand.findIndex(c => c.effect === "counter" && c.cmc <= ai.mana);
-    if (ctrIdx !== -1 && top.card.cmc >= 2) {
-      this.castSpell(1, ctrIdx, { kind: "stack" });
-      return true;
-    }
-    return false;
+  // Smart AI hooks (defaulting to player 1 for vs-AI mode, or pass playerIdx for AI-vs-AI)
+  aiMayRespondToStack(playerIdx = 1) {
+    if (this.mode !== "ai" && playerIdx === 1) return false;
+    const resp = aiChooseStackResponse(this, playerIdx);
+    if (!resp) return false;
+    this.castSpell(playerIdx, resp.handIdx, resp.target);
+    return true;
   }
 
-  runAiPhaseStep() {
-    if (this.winner !== null || this.activePlayer !== 1 || this.mode !== "ai") return "done";
-    const ai = this.players[1];
-    const human = this.players[0];
+  aiMayCastOpponentTurnInstant(windowKind, playerIdx = 1) {
+    if (this.mode !== "ai" && playerIdx === 1) return false;
+    const resp = aiChooseOpponentTurnInstant(this, playerIdx, windowKind);
+    if (!resp) return false;
+    this.castSpell(playerIdx, resp.handIdx, resp.target);
+    return true;
+  }
 
-    if (this.stack.length > 0) {
-      this.resolveTopOfStack();
-      return "step";
-    }
-
-    if (this.phase === "MAIN1") {
-      // 1. Play land
-      const landIdx = ai.hand.findIndex(c => c.type === "land");
-      if (landIdx !== -1 && !ai.landPlayedThisTurn) {
-        this.playLand(1, landIdx);
-        return "step";
-      }
-      // 2. Tap mana dorks
-      const dork = this.units.find(u => u.owner === 1 && !u.sick && !u.tapped && u.keywords.includes("mana_dork"));
-      if (dork) {
-        this.tapManaDork(dork.id);
-        return "step";
-      }
-      // 3. Cast highest-value playable card
-      const holdCounter = ai.hand.some(c => c.effect === "counter") && ai.lands >= 3 ? 2 : 0;
-      const spendable = Math.max(0, ai.mana - holdCounter);
-      const candidates = ai.hand
-        .map((c, idx) => ({ c, idx }))
-        .filter(({ c }) => c.type !== "land" && c.effect !== "counter" && c.cmc <= spendable)
-        .sort((a, b) => b.c.cmc - a.c.cmc);
-
-      for (const { c, idx } of candidates) {
-        const targets = this.getValidSpellTargets(1, c);
-        if (targets.length === 0) continue;
-        // Pick smartest target
-        let chosenTarget = targets[0];
-        if (c.type === "creature" || c.type === "planeswalker") {
-          targets.sort((a, b) => hexDist(a, human.tower) - hexDist(b, human.tower));
-          chosenTarget = targets[0];
-        } else if (c.effect === "burn") {
-          const towerTgt = targets.find(t => t.kind === "tower");
-          chosenTarget = towerTgt || targets[0];
-        } else if (c.effect === "aoe_wrath") {
-          if (this.units.filter(u => u.owner === 0 && u.isCombatant).length < 2) continue;
-          const enemy = this.units.find(u => u.owner === 0 && u.isCombatant && this.inArcaneRelay(1, u));
-          if (!enemy) continue;
-          chosenTarget = { kind: "hex", c: enemy.c, r: enemy.r };
-        }
-        this.castSpell(1, idx, chosenTarget);
-        return "cast"; // pause briefly so human can respond with an Instant!
-      }
-      this.nextPhase();
-      return "step";
-    }
-
-    if (this.phase === "MOVE") {
-      const mover = this.units.find(u => u.owner === 1 && u.isCombatant && !u.sick && !u.tapped && !u.pacified && u.moveLeft > 0);
-      if (mover) {
-        if (hexDist(mover, human.tower) <= mover.range) {
-          mover.moveLeft = 0;
-          return "step";
-        }
-        const reach = this.getReachableHexes(mover);
-        if (reach.length > 0) {
-          reach.sort((a, b) => hexDist(a, human.tower) - hexDist(b, human.tower));
-          if (hexDist(reach[0], human.tower) < hexDist(mover, human.tower)) {
-            this.moveUnit(mover.id, reach[0].c, reach[0].r);
-            mover.moveLeft = 0;
-            return "step";
-          }
-        }
-        mover.moveLeft = 0;
-        return "step";
-      }
-      this.nextPhase();
-      return "step";
-    }
-
-    if (this.phase === "COMBAT") {
-      const att = this.units.find(u => u.owner === 1 && u.isCombatant && !u.sick && !u.tapped && !u.pacified && !u.attacked && this.getAttackableTargets(u).length > 0);
-      if (att) {
-        const tgts = this.getAttackableTargets(att);
-        const towerTgt = tgts.find(t => t.kind === "tower");
-        this.attackTarget(att.id, towerTgt || tgts[0]);
-        return "step";
-      }
-      this.nextPhase();
-      return "step";
-    }
-
-    if (this.phase === "MAIN2") {
-      this.nextPhase();
-      return "done";
-    }
-    return "done";
+  runAiPhaseStep(playerIdx = 1) {
+    if (this.winner !== null || this.activePlayer !== playerIdx) return "done";
+    return runSmartAiStep(this, playerIdx);
   }
 }

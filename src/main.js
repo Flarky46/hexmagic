@@ -1,6 +1,6 @@
-// HexMagic UI & Game Loop Controller (Play vs Gameboy)
+// HexMagic UI & Game Loop Controller (Play vs Vex)
 import { buildPreconDeck, fetchScryfallCard, getCachedImage, importDeckInput } from "./cards.js";
-import { HexMagicEngine } from "./engine.js";
+import { HexMagicEngine, LEYLINES } from "./engine.js";
 import { HexScene3D, hexToWorld } from "./scene3d.js";
 import { gameAudio } from "./audio.js";
 import { TUTORIAL_STEPS, TUTORIAL_SEEN_KEY } from "./tutorial.js";
@@ -9,6 +9,7 @@ import { snapshotForNarration, narrateStep } from "./narration.js";
 let engine = null;
 let scene3d = null;
 let selectedHandIdx = null;
+let previewHandIdx = null;
 let selectedUnitId = null;
 let aiTimer = null;
 let undoStack = [];
@@ -41,6 +42,7 @@ function performUndo() {
   blockSel = null;
   const snap = undoStack.pop();
   engine.restore(snap);
+  closeCardPreview();
   setInspectorVisible(false);
   render();
 }
@@ -60,7 +62,7 @@ function initGame(deck1, deck2, mode) {
   pendingEndSound = null;
   setInspectorVisible(false);
   $("p1-name").textContent = mode === "ai" ? "You" : "Player 1";
-  $("p2-name").textContent = mode === "ai" ? "Gameboy" : "Player 2";
+  $("p2-name").textContent = mode === "ai" ? "Vex" : "Player 2";
   preloadVisibleImages();
   render();
 }
@@ -203,7 +205,7 @@ function setHint(text, { urgent = false, actions = [] } = {}) {
 function computeAutoHint() {
   if (engine.winner !== null) return null;
 
-  // Priority 1: Instant response prompt during Gameboy's turn or Stack
+  // Priority 1: Instant response prompt during Vex's turn or Stack
   if (waitingForInstantResponse) {
     if (waitingForInstantResponse.kind === "stack" && engine.stack.length > 0) {
       const top = engine.stack[engine.stack.length - 1];
@@ -215,14 +217,14 @@ function computeAutoHint() {
     }
     if (waitingForInstantResponse.kind === "before_combat") {
       return {
-        text: "⚡ Gameboy is entering Combat! Tap a glowing Instant to respond, or continue.",
+        text: "⚡ Vex is entering Combat! Tap a glowing Instant to respond, or continue.",
         urgent: true,
         actions: [{ label: "✓ Continue", cls: "btn-accent", onClick: passInstantResponse }],
       };
     }
   }
 
-  // Priority 1b: Declare blockers (player is defending against Gameboy)
+  // Priority 1b: Declare blockers (player is defending against Vex)
   if (playerIsBlocking()) {
     const decls = declaredList();
     const nBlocked = decls.filter(d => d.blockerId != null).length;
@@ -235,7 +237,7 @@ function computeAutoHint() {
       const a = engine.units.find(x => x.id === blockSel.id);
       text = `🛡 Tap a glowing unit to block ${a ? a.card.name : "this attacker"}.`;
     } else {
-      text = `🛡 Gameboy declared ${decls.length} attack${decls.length === 1 ? "" : "s"}! Tap your glowing unit, then the attacker it blocks.`;
+      text = `🛡 Vex declared ${decls.length} attack${decls.length === 1 ? "" : "s"}! Tap your glowing unit, then the attacker it blocks.`;
     }
     const actions = [confirm];
     if (blockSel) actions.push({ label: "Cancel", cls: "btn-mini", onClick: () => { blockSel = null; render(); } });
@@ -261,10 +263,10 @@ function computeAutoHint() {
     }
   }
 
-  // Priority 3: Gameboy thinking -> say what Gameboy just did
+  // Priority 3: Vex thinking -> say what Vex just did
   if (engine.mode === "ai" && engine.activePlayer === 1) {
     if (oppNow) return { text: `🤖 ${oppNow}` };
-    return { text: `🤖 Gameboy is taking its ${engine.phase} phase...` };
+    return { text: `🤖 Vex is taking its ${engine.phase} phase...` };
   }
 
   // Priority 4: Stack waiting on Player 1's own spell
@@ -283,7 +285,7 @@ function computeAutoHint() {
     if (hasLand) return { text: "Tap a glowing Land in your hand to play it, then cast spells or advance." };
     const canCast = p.hand.some(c => c.type !== "land" && c.cmc <= p.mana && engine.getValidSpellTargets(viewer, c).length > 0);
     if (canCast) return { text: "Tap a glowing card in your hand to cast it, or advance to the next phase." };
-    return { text: engine.phase === "MAIN1" ? "Tap Move → to move your units." : "Tap End Turn → to pass to Gameboy." };
+    return { text: engine.phase === "MAIN1" ? "Tap Move → to move your units." : "Tap End Turn → to pass to Vex." };
   }
 
   if (engine.phase === "MOVE") {
@@ -401,7 +403,7 @@ function render() {
   if (p2Compact) p2Compact.textContent = `${p2.name} · `;
 
   const turnWho = engine.mode === "ai"
-    ? (engine.activePlayer === 0 ? "Your Turn" : "Gameboy")
+    ? (engine.activePlayer === 0 ? "Your Turn" : "Vex")
     : engine.players[engine.activePlayer].name;
   $("turn-label").textContent = `Turn ${engine.turn} · ${turnWho}`;
   const phaseNames = { MAIN1: "Main 1", MOVE: "Move", COMBAT: "Combat", MAIN2: "Main 2" };
@@ -430,7 +432,7 @@ function render() {
     nextBtn.textContent = "✓ Confirm Attackers";
     nextBtn.disabled = false;
   } else if (engine.mode === "ai" && engine.activePlayer === 1) {
-    nextBtn.textContent = "Gameboy...";
+    nextBtn.textContent = "Vex...";
     nextBtn.disabled = true;
   } else {
     nextBtn.disabled = engine.winner !== null;
@@ -467,7 +469,7 @@ function render() {
     waitingForInstantResponse = null;
     const winP = engine.players[engine.winner];
     $("victory-title").textContent = engine.mode === "ai"
-      ? (engine.winner === 0 ? "🏆 You Beat Gameboy!" : "🤖 Gameboy Wins!")
+      ? (engine.winner === 0 ? "🏆 You Beat Vex!" : "🤖 Vex Wins!")
       : `🏆 ${winP.name} Wins!`;
     $("victory-sub").textContent = `Match finished on Turn ${engine.turn}. Your Tower: ${Math.max(0, p1.hp)} HP · ${p2.name}'s Tower: ${Math.max(0, p2.hp)} HP.`;
     if (diceTrayBusy()) pendingVictory = true;
@@ -494,17 +496,30 @@ function isCardPlayableNow(playerIdx, card) {
 function renderHand() {
   const viewer = getViewingPlayer();
   const p = engine.players[viewer];
-  $("hand-title").textContent = `${viewer === 0 && engine.mode === "ai" ? "Your" : p.name + "'s"} Hand (${p.hand.length}) · Mana: ${p.mana}`;
+  const n = p.hand.length;
+  $("hand-title").innerHTML = `<span class="hand-badge">${n}</span> ${viewer === 0 && engine.mode === "ai" ? "Hand" : p.name + "'s Hand"} · <strong>Mana: ${p.mana}</strong>`;
 
   const wrap = $("hand-cards");
   wrap.innerHTML = "";
+  // Adaptive overlap on mobile so small hands stay airy and large hands fan cleanly
+  const mobOverlap = n <= 3 ? "6px" : (n <= 5 ? "-14px" : (n <= 7 ? "-22px" : "-28px"));
+  wrap.style.setProperty("--mob-overlap", mobOverlap);
+
   p.hand.forEach((card, idx) => {
     const playable = isCardPlayableNow(viewer, card);
     const tile = document.createElement("div");
     const isInstantHighlight = playable && waitingForInstantResponse && card.type === "instant";
+    const isRaised = selectedHandIdx === idx || previewHandIdx === idx;
     tile.className = "card-tile"
       + (isInstantHighlight ? " instant-ready" : (playable ? " playable" : " unplayable"))
-      + (selectedHandIdx === idx ? " selected" : "");
+      + (isRaised ? " selected" : "");
+
+    const rel = idx - (n - 1) / 2;
+    const rot = Math.max(-14, Math.min(14, rel * (n > 5 ? 3.2 : 4.2)));
+    const arcY = Math.min(16, Math.abs(rel) * Math.abs(rel) * 1.15);
+    tile.style.setProperty("--fan-rot", rot.toFixed(2) + "deg");
+    tile.style.setProperty("--fan-y", arcY.toFixed(1) + "px");
+    tile.style.zIndex = isRaised ? String(50 + idx) : String(idx + 1);
 
     const imgUrl = getCachedImage(card.name);
     const ptHtml = card.type === "creature"
@@ -547,6 +562,101 @@ function confirmInstantOrSelfSpell(viewer, idx) {
   }
 }
 
+function closeCardPreview() {
+  previewHandIdx = null;
+  const cp = $("card-preview");
+  if (cp) cp.classList.add("hidden");
+  document.body.classList.remove("preview-open");
+}
+
+function unplayableReason(viewer, card) {
+  const p = engine.players[viewer];
+  if (engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse) {
+    return "Wait for your turn";
+  }
+  if (card.type === "land") {
+    if (engine.phase !== "MAIN1" && engine.phase !== "MAIN2") return "Main Phase only";
+    if (p.landPlayedThisTurn) return "Already played a land";
+    if (engine.stack.length > 0) return "Resolve stack first";
+    return "Not playable now";
+  }
+  if (p.mana < card.cmc) return `Need ${card.cmc} mana (have ${p.mana})`;
+  const isInstant = card.type === "instant" || (card.keywords || []).includes("flash");
+  if (!isInstant && engine.phase !== "MAIN1" && engine.phase !== "MAIN2") return "Main Phase only";
+  if (!isInstant && engine.stack.length > 0) return "Resolve stack first";
+  return "No valid targets";
+}
+
+function showCardPreview(card, idx) {
+  const viewer = getViewingPlayer();
+  previewHandIdx = idx;
+  setInspectorVisible(false);
+
+  const img = getCachedImage(card.name);
+  $("cp-art-wrap").innerHTML = img
+    ? `<img class="cp-art" src="${img}" alt="${escapeHtml(card.name)}" />`
+    : `<div class="cp-art-fallback">${escapeHtml(card.name)}</div>`;
+  $("cp-name").textContent = card.name;
+  $("cp-cmc").textContent = card.type === "land" ? "LAND" : String(card.cmc);
+  const stats = card.type === "creature"
+    ? ` · ${card.power}/${card.toughness}`
+    : (card.type === "planeswalker" ? ` · Loyalty ${card.loyalty || card.toughness}` : "");
+  const kws = (card.keywords || []).length ? ` · ${card.keywords.join(", ")}` : "";
+  $("cp-sub").textContent = `${card.type.toUpperCase()}${stats}${kws}`;
+  $("cp-text").textContent = card.text || (card.type === "land" ? "Tap to add 1 mana to your pool each turn." : "");
+
+  const acts = $("cp-actions");
+  acts.innerHTML = "";
+  const canPlay = isCardPlayableNow(viewer, card) && !(engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse);
+
+  if (canPlay) {
+    const playBtn = document.createElement("button");
+    playBtn.id = "cp-btn-play";
+    playBtn.className = "btn-primary cp-play-btn";
+    playBtn.type = "button";
+    playBtn.textContent = card.type === "land" ? "▶ Play Land" : (card.type === "creature" ? "▶ Deploy Creature" : "▶ Cast Spell");
+    playBtn.onclick = () => {
+      closeCardPreview();
+      if (card.type === "land") {
+        pushUndo();
+        const res = engine.playLand(viewer, idx);
+        if (res.ok) {
+          selectedHandIdx = null;
+          render();
+        }
+      } else if (card.effect === "counter" || card.effect === "draw") {
+        confirmInstantOrSelfSpell(viewer, idx);
+      } else {
+        selectedUnitId = null;
+        selectedHandIdx = idx;
+        render();
+      }
+    };
+    acts.appendChild(playBtn);
+  } else {
+    const note = document.createElement("span");
+    note.className = "cp-reason";
+    note.textContent = unplayableReason(viewer, card);
+    acts.appendChild(note);
+  }
+
+  const closeBtn = document.createElement("button");
+  closeBtn.id = "cp-btn-close";
+  closeBtn.className = "btn-cancel cp-close-btn";
+  closeBtn.type = "button";
+  closeBtn.textContent = "Close";
+  closeBtn.onclick = () => {
+    closeCardPreview();
+    if (selectedHandIdx === idx) selectedHandIdx = null;
+    render();
+  };
+  acts.appendChild(closeBtn);
+
+  $("card-preview").classList.remove("hidden");
+  document.body.classList.add("preview-open");
+  renderHand();
+}
+
 function onHandCardClick(idx) {
   if (engine && engine.activePlayer === 0) playerActed();
   if (engine.winner !== null) return;
@@ -554,48 +664,21 @@ function onHandCardClick(idx) {
   const card = engine.players[viewer].hand[idx];
   if (!card) return;
 
-  showInspectorForCard(card, idx);
-
-  // If waiting on Gameboy (and not in an instant response window), only allow inspecting
-  if (engine.mode === "ai" && engine.activePlayer === 1 && !waitingForInstantResponse && !playerIsBlocking()) return;
-
-  if (!isCardPlayableNow(viewer, card)) {
-    return;
-  }
-
-  // Land: play immediately on tap
-  if (card.type === "land") {
-    pushUndo();
-    const res = engine.playLand(viewer, idx);
-    if (res.ok) {
-      selectedHandIdx = null;
-      setInspectorVisible(false);
-      render();
-    }
-    return;
-  }
-
-  // Tapping already-selected card cancels selection (or confirms self/counter spell)
-  if (selectedHandIdx === idx) {
-    if (card.effect === "counter" || card.effect === "draw") {
-      confirmInstantOrSelfSpell(viewer, idx);
-      setInspectorVisible(false);
-    } else {
-      selectedHandIdx = null;
-      setInspectorVisible(false);
-      render();
-    }
+  // Tapping the same card that is already previewed closes the preview (or cancels targeting)
+  if (previewHandIdx === idx) {
+    closeCardPreview();
+    selectedHandIdx = null;
+    render();
     return;
   }
 
   selectedUnitId = null;
-  selectedHandIdx = idx;
-  render();
+  showCardPreview(card, idx);
 }
 
 function afterPlayerCast() {
   setInspectorVisible(false);
-  // If we responded during Gameboy's turn, clear the response pause and let Gameboy possibly respond too
+  // If we responded during Vex's turn, clear the response pause and let Vex possibly respond too
   if (waitingForInstantResponse) {
     const kind = waitingForInstantResponse.kind;
     waitingForInstantResponse = null;
@@ -603,12 +686,12 @@ function afterPlayerCast() {
       clearUndo();
     }
     render();
-    // Auto-resolve the stack if Player 1 has no more playable instants, then resume Gameboy
+    // Auto-resolve the stack if Player 1 has no more playable instants, then resume Vex
     scheduleStackOrAiResume(kind);
     return;
   }
 
-  // Player 1's own turn: let Gameboy respond on stack if it wants
+  // Player 1's own turn: let Vex respond on stack if it wants
   if (engine.mode === "ai") {
     const beforeResp = snapshotForNarration(engine);
     const aiResponded = engine.aiMayRespondToStack(1);
@@ -649,7 +732,7 @@ function scheduleStackOrAiResume(prevKind) {
     render();
     if (engine.winner === null && engine.mode === "ai" && engine.activePlayer === 1) {
       if (prevKind === "before_combat") {
-        // Now actually enter Gameboy's combat phase
+        // Now actually enter Vex's combat phase
         scheduleAiTurn();
       } else {
         scheduleAiTurn();
@@ -715,10 +798,12 @@ function onHexClick(c, r) {
     return;
   }
 
-  // If Gameboy is thinking, allow inspecting units only
+  // If Vex is thinking, allow inspecting units or Leylines only
   if (engine.mode === "ai" && engine.activePlayer === 1) {
+    closeCardPreview();
     const u = engine.getUnitAt(c, r);
     if (u) showInspectorForUnit(u);
+    else if (LEYLINES.some(l => l.c === c && l.r === r)) showInspectorForLeyline(c, r);
     return;
   }
 
@@ -749,11 +834,16 @@ function onHexClick(c, r) {
     }
   }
 
-  // 3. Select/inspect unit on clicked hex
+  // 3. Select/inspect unit or Leyline on clicked hex
+  closeCardPreview();
   const u = engine.getUnitAt(c, r);
   if (u) {
     selectedUnitId = u.id;
     showInspectorForUnit(u);
+    render();
+  } else if (LEYLINES.some(l => l.c === c && l.r === r)) {
+    selectedUnitId = null;
+    showInspectorForLeyline(c, r);
     render();
   } else {
     selectedUnitId = null;
@@ -832,9 +922,11 @@ function confirmPlayerAttackers() {
   noteOpponentStep(beforeBlocks, { defense: true });
   if (!fin.waitingForBlocks) {
     clearUndo(); // Dice RNG revealed -> clear undo stack
-    showRolls(fin.rolls);
   }
   render();
+  if (!fin.waitingForBlocks) {
+    showRolls(fin.rolls);
+  }
 }
 
 // Player (defender) locks in blockers; combat resolves.
@@ -847,8 +939,8 @@ function confirmPlayerBlocks() {
   const res = engine.confirmBlocks();
   noteOpponentStep(beforeResolve);
   clearUndo();
-  showRolls(res.rolls);
   render();
+  showRolls(res.rolls);
   if (engine.winner === null && engine.mode === "ai" && engine.activePlayer === 1) scheduleAiTurn();
 }
 
@@ -918,9 +1010,11 @@ function showInspectorForUnit(u) {
     u.pacified ? "Pacified" : null,
     u.movedDist >= 2 ? "CHARGED (2+)" : null,
   ].filter(Boolean).join(" · ");
+  const onLey = u.isCombatant && LEYLINES.some(l => l.c === u.c && l.r === u.r);
   $("insp-meta").innerHTML = `
     <strong>${u.card.name}</strong> <span class="insp-sub">(${engine.players[u.owner].name})</span><br/>
     ${u.isCombatant ? `<strong>${p}/${t - u.damage}</strong> · Move ${u.moveLeft}/${u.move} · Range ${u.range} · ` : ""}<em>${status}</em>
+    ${onLey ? '<br/><span class="insp-ley">💎 Holding Leyline (+1 mana at turn start)</span>' : ""}
   `;
 
   const acts = $("insp-actions");
@@ -947,13 +1041,33 @@ function showInspectorForUnit(u) {
 }
 
 
-// ---------- Animated dice tray ----------
+function showInspectorForLeyline(c, r) {
+  const occ = engine.units.find(u => u.isCombatant && u.c === c && u.r === r);
+  const who = occ ? `Controlled by ${engine.players[occ.owner].name} (+1 mana at turn start)` : "Uncontrolled — move a creature here to claim it!";
+  $("insp-img-wrap").innerHTML = '<div class="insp-ley-icon">💎</div>';
+  $("insp-meta").innerHTML = `
+    <strong>💎 Leyline (Mana Well)</strong><br/>
+    Stand a creature here at the start of your turn for <strong>+1 extra mana</strong> (+2 for both).<br/>
+    <span class="insp-ley">${who}</span>
+  `;
+  const acts = $("insp-actions");
+  acts.innerHTML = "";
+  const closeBtn = document.createElement("button");
+  closeBtn.className = "btn-cancel";
+  closeBtn.type = "button";
+  closeBtn.textContent = "Close";
+  closeBtn.onclick = () => { setInspectorVisible(false); render(); };
+  acts.appendChild(closeBtn);
+  setInspectorVisible(true);
+}
+
+// ---------- Animated dice tray & Pokemon-style Battle Camera ----------
 // Shows the d6 Power Pool rolling (tumbling faces) for about a second, then settles on the real results.
-const DICE_ROLL_MS = 1050;
-const DICE_COUNTER_ROLL_MS = 900;
-const DICE_HOLD_MS = 4500;
+const DICE_ROLL_MS = 850;
+const DICE_COUNTER_ROLL_MS = 750;
+const DICE_HOLD_MS = 1250;
 let diceQueue = [];
-let diceActive = null; // { roll, timers: [], settledAttack, settledCounter }
+let diceActive = null; // { roll, timers: [], settledAttack, settledCounter, battleCam }
 
 function dicePipHtml(v) {
   const map = { 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
@@ -972,10 +1086,19 @@ function diceFacesHtml(r, settled) {
   }).join("");
 }
 
+function battlePillsHtml(r) {
+  if (!r || !r.dice || r.dice.length === 0) return "";
+  return r.dice.map((d) => {
+    const cls = d.crit ? "crit" : (d.hit ? "hit" : "miss");
+    const tag = d.crit ? "CRIT" : (d.hit ? "HIT" : "MISS");
+    return '<span class="b-pill ' + cls + '"><strong>' + d.val + '</strong> ' + tag + '</span>';
+  }).join("");
+}
+
 function thresholdWords(roll) {
-  if (roll.isRanged) return "Ranged, hits on 4+";
-  if (roll.charged) return "Charge! Melee, hits on 2+";
-  return "Melee, hits on 3+";
+  if (roll.isRanged) return "Ranged · Hits on 4+";
+  if (roll.charged) return "Charge! Melee · Hits on 2+";
+  return "Melee · Hits on 3+";
 }
 
 function resultWords(r) {
@@ -986,6 +1109,20 @@ function resultWords(r) {
   if (r.crits) t += " · " + r.crits + " crit" + (r.crits > 1 ? "s" : "") + " (6 = 2 dmg)";
   if (r.lethal) t += " · ☠ Deathtouch!";
   return t;
+}
+
+function renderBattlePlate(elId, name, owner, power, hp, maxHp, badge = "") {
+  const el = $(elId);
+  if (!el) return;
+  const pct = maxHp > 0 ? Math.max(0, Math.min(100, Math.round((hp / maxHp) * 100))) : 0;
+  const ownerCls = owner === 0 ? "p-you" : "p-vex";
+  const ownerTxt = owner === 0 ? (engine.mode === "ai" ? "YOU" : "P1") : (engine.mode === "ai" ? "VEX" : "P2");
+  el.className = "battle-plate " + ownerCls;
+  el.innerHTML =
+    '<div class="bp-top"><span class="bp-who">' + ownerTxt + '</span>' + (badge ? '<span class="bp-badge">' + escapeHtml(badge) + '</span>' : '') + '</div>' +
+    '<div class="bp-name">' + escapeHtml(name) + '</div>' +
+    '<div class="bp-bar-wrap"><div class="bp-bar" style="width:' + pct + '%"></div></div>' +
+    '<div class="bp-stats"><span>♥ ' + Math.max(0, hp) + '/' + maxHp + '</span>' + (power > 0 ? '<span>⚔ ' + power + '</span>' : '') + '</div>';
 }
 
 function diceTrayBusy() {
@@ -1006,16 +1143,79 @@ function clearDiceTimers(a) {
 
 function playNextDice() {
   const tray = $("dice-tray");
+  const bhud = $("battle-hud");
   if (diceQueue.length === 0) {
     diceActive = null;
     return;
   }
+  closeCardPreview();
+  setInspectorVisible(false);
+
   const roll = diceQueue.shift();
-  const a = { roll, timers: [], settledAttack: false, settledCounter: false };
+  const useBattleCam = !!(roll.fxId != null && scene3d && scene3d.enterBattleCamera(roll.fxId));
+  const a = { roll, timers: [], settledAttack: false, settledCounter: false, battleCam: useBattleCam };
   diceActive = a;
-  const who = roll.attackerOwner === 0 ? (engine.mode === "ai" ? "You" : "Player 1") : (engine.mode === "ai" ? "Gameboy" : "Player 2");
+  const who = roll.attackerOwner === 0 ? (engine.mode === "ai" ? "You" : "Player 1") : (engine.mode === "ai" ? "Vex" : "Player 2");
   const hasCounter = !!roll.counterRoll;
 
+  if (useBattleCam && bhud) {
+    tray.classList.add("hidden");
+    document.body.classList.remove("dice-open");
+    document.body.classList.add("battle-open");
+    bhud.classList.remove("hidden");
+    bhud.classList.toggle("ai-roll", roll.attackerOwner === 1);
+
+    const attBadge = roll.charged ? "CHARGE 2+" : (roll.isRanged ? "RANGED 4+" : "ATTACK");
+    const defBadge = roll.blocked ? "🛡 BLOCKED" : (roll.targetKind === "tower" ? "TOWER" : "DEFENDER");
+    renderBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, roll.attackerHpBefore ?? 1, roll.attackerMaxHp ?? 1, attBadge);
+    renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpBefore ?? 20, roll.targetMaxHp ?? 20, defBadge);
+
+    $("battle-thresh").textContent = roll.attackerName + " → " + roll.targetName + " · " + thresholdWords(roll) + " · 6 = Crit (2 dmg)";
+    $("battle-result").textContent = "Rolling 3D dice…";
+    $("battle-pills").innerHTML = "";
+    const skipBtn = $("btn-battle-skip");
+    if (skipBtn) skipBtn.textContent = "Skip ⏭";
+
+    scene3d.rollBattleDice(roll.attRoll.dice, false, DICE_ROLL_MS);
+    gameAudio.play("diceRoll", { dur: DICE_ROLL_MS });
+
+    a.timers.push(setTimeout(() => {
+      scene3d.skipBattleDice();
+      a.settledAttack = true;
+      $("battle-result").innerHTML = resultWords(roll.attRoll);
+      $("battle-pills").innerHTML = battlePillsHtml(roll.attRoll);
+      renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpAfter ?? 0, roll.targetMaxHp ?? 20, defBadge);
+      gameAudio.play("diceSettle");
+      if (roll.fxId != null && scene3d) scene3d.onAttackDiceSettled(roll.fxId);
+
+      if (hasCounter) {
+        a.timers.push(setTimeout(() => {
+          $("battle-thresh").textContent = "Counter-strike: " + roll.targetName + " → " + roll.attackerName + " · Melee · Hits on 3+";
+          $("battle-result").textContent = "Rolling counter-strike…";
+          $("battle-pills").innerHTML = "";
+          scene3d.rollBattleDice(roll.counterRoll.dice, true, DICE_COUNTER_ROLL_MS);
+          gameAudio.play("diceRoll", { dur: DICE_COUNTER_ROLL_MS });
+          a.timers.push(setTimeout(() => {
+            scene3d.skipBattleDice();
+            a.settledCounter = true;
+            $("battle-result").innerHTML = "Counter: " + resultWords(roll.counterRoll);
+            $("battle-pills").innerHTML = battlePillsHtml(roll.counterRoll);
+            renderBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, roll.attackerHpAfter ?? 0, roll.attackerMaxHp ?? 1, attBadge);
+            gameAudio.play("diceSettle");
+            if (roll.fxId != null && scene3d) scene3d.onCounterDiceSettled(roll.fxId);
+            if (skipBtn) skipBtn.textContent = diceQueue.length > 0 ? "Next ⏭" : "Done ✓";
+            scheduleDiceEnd(a);
+          }, DICE_COUNTER_ROLL_MS));
+        }, 320));
+      } else {
+        if (skipBtn) skipBtn.textContent = diceQueue.length > 0 ? "Next ⏭" : "Done ✓";
+        scheduleDiceEnd(a);
+      }
+    }, DICE_ROLL_MS));
+    return;
+  }
+
+  // Fallback compact tray if battle cam was not available
   tray.className = "rolling-tray" + (roll.attackerOwner === 1 ? " ai-roll" : "");
   document.body.classList.add("dice-open");
   tray.innerHTML =
@@ -1071,7 +1271,7 @@ function playNextDice() {
           if (roll.fxId != null && scene3d) scene3d.onCounterDiceSettled(roll.fxId);
           scheduleDiceEnd(a);
         }, DICE_COUNTER_ROLL_MS));
-      }, 350));
+      }, 300));
     } else {
       scheduleDiceEnd(a);
     }
@@ -1082,7 +1282,7 @@ function scheduleDiceEnd(a) {
   a.timers.push(setTimeout(() => endDice(a, false), DICE_HOLD_MS));
 }
 
-// Finish the current tray: make sure board impacts play, hide, then play the next queued roll.
+// Finish the current fight: make sure board impacts play, hide or advance to next fight, return camera cleanly.
 function endDice(a, hideNow) {
   if (!a || diceActive !== a) return;
   clearDiceTimers(a);
@@ -1092,9 +1292,13 @@ function endDice(a, hideNow) {
   if (hideNow || diceQueue.length === 0) {
     $("dice-tray").classList.add("hidden");
     document.body.classList.remove("dice-open");
+    const bhud = $("battle-hud");
+    if (bhud) bhud.classList.add("hidden");
+    document.body.classList.remove("battle-open");
+    if (scene3d) scene3d.exitBattleCamera(false);
   }
   if (diceQueue.length > 0) {
-    setTimeout(() => { if (!diceActive) playNextDice(); }, 250);
+    setTimeout(() => { if (!diceActive) playNextDice(); }, 220);
   } else {
     flushVictory();
     playEndSound();
@@ -1106,9 +1310,13 @@ function dismissDiceTray() {
   if (!a) {
     $("dice-tray").classList.add("hidden");
     document.body.classList.remove("dice-open");
+    const bhud = $("battle-hud");
+    if (bhud) bhud.classList.add("hidden");
+    document.body.classList.remove("battle-open");
+    if (scene3d) scene3d.exitBattleCamera(false);
     return;
   }
-  // A tap while dice are still rolling skips to the result instead of hiding it.
+  // First tap while dice are still rolling skips straight to the settled result.
   if (!a.settledAttack || (a.roll.counterRoll && !a.settledCounter)) {
     skipDiceToResult(a);
     return;
@@ -1119,21 +1327,39 @@ function dismissDiceTray() {
 function skipDiceToResult(a) {
   clearDiceTimers(a);
   const roll = a.roll;
-  const tray = $("dice-tray");
-  const row = $("dice-att-row");
-  if (row) row.innerHTML = diceFacesHtml(roll.attRoll, true);
-  const res = $("dice-att-res");
-  if (res) res.innerHTML = resultWords(roll.attRoll);
-  tray.classList.add("settled");
   a.settledAttack = true;
-  if (roll.counterRoll) {
-    const blk = $("dice-counter-block");
-    if (blk) blk.classList.remove("hidden");
-    const crow = $("dice-ctr-row");
-    if (crow) crow.innerHTML = diceFacesHtml(roll.counterRoll, true);
-    const cres = $("dice-ctr-res");
-    if (cres) cres.innerHTML = "Counter: " + resultWords(roll.counterRoll);
-    a.settledCounter = true;
+  if (roll.counterRoll) a.settledCounter = true;
+
+  if (a.battleCam) {
+    if (scene3d) scene3d.skipBattleDice();
+    const attBadge = roll.charged ? "CHARGE 2+" : (roll.isRanged ? "RANGED 4+" : "ATTACK");
+    const defBadge = roll.blocked ? "🛡 BLOCKED" : (roll.targetKind === "tower" ? "TOWER" : "DEFENDER");
+    renderBattlePlate("battle-def-plate", roll.targetName, roll.targetOwner ?? (1 - roll.attackerOwner), roll.targetPower ?? 0, roll.targetHpAfter ?? 0, roll.targetMaxHp ?? 20, defBadge);
+    if (roll.counterRoll) {
+      renderBattlePlate("battle-att-plate", roll.attackerName, roll.attackerOwner, roll.attackerPower ?? roll.attRoll.dice.length, roll.attackerHpAfter ?? 0, roll.attackerMaxHp ?? 1, attBadge);
+      $("battle-result").innerHTML = resultWords(roll.attRoll) + " · Counter: " + resultWords(roll.counterRoll);
+      $("battle-pills").innerHTML = battlePillsHtml(roll.attRoll);
+    } else {
+      $("battle-result").innerHTML = resultWords(roll.attRoll);
+      $("battle-pills").innerHTML = battlePillsHtml(roll.attRoll);
+    }
+    const skipBtn = $("btn-battle-skip");
+    if (skipBtn) skipBtn.textContent = diceQueue.length > 0 ? "Next ⏭" : "Done ✓";
+  } else {
+    const tray = $("dice-tray");
+    const row = $("dice-att-row");
+    if (row) row.innerHTML = diceFacesHtml(roll.attRoll, true);
+    const res = $("dice-att-res");
+    if (res) res.innerHTML = resultWords(roll.attRoll);
+    tray.classList.add("settled");
+    if (roll.counterRoll) {
+      const blk = $("dice-counter-block");
+      if (blk) blk.classList.remove("hidden");
+      const crow = $("dice-ctr-row");
+      if (crow) crow.innerHTML = diceFacesHtml(roll.counterRoll, true);
+      const cres = $("dice-ctr-res");
+      if (cres) cres.innerHTML = "Counter: " + resultWords(roll.counterRoll);
+    }
   }
   if (roll.fxId != null && scene3d) scene3d.finishAttackFx(roll.fxId);
   gameAudio.play("diceSettle");
@@ -1146,6 +1372,10 @@ function resetDiceTray() {
   diceQueue = [];
   $("dice-tray").classList.add("hidden");
   document.body.classList.remove("dice-open");
+  const bhud = $("battle-hud");
+  if (bhud) bhud.classList.add("hidden");
+  document.body.classList.remove("battle-open");
+  if (scene3d) scene3d.exitBattleCamera(true);
 }
 
 let pendingVictory = false;
@@ -1181,11 +1411,12 @@ function scheduleAiTurn(delayMs) {
     const before = snapshotForNarration(engine);
     const res = engine.runAiPhaseStep(1);
     const note = noteOpponentStep(before);
-    if ((engine.combatRollSeq || 0) !== aiRollSeqSeen) {
-      aiRollSeqSeen = engine.combatRollSeq || 0;
-      showRolls(engine.lastCombatRolls || []);
-    } else if (engine.lastDiceRoll && engine.lastDiceRoll.ts !== prevDiceTs) {
-      showDiceRoll(engine.lastDiceRoll);
+    const pendingRolls = ((engine.combatRollSeq || 0) !== aiRollSeqSeen)
+      ? ((aiRollSeqSeen = engine.combatRollSeq || 0), (engine.lastCombatRolls || []))
+      : (engine.lastDiceRoll && engine.lastDiceRoll.ts !== prevDiceTs ? [engine.lastDiceRoll] : []);
+    if (pendingRolls.length > 0) {
+      render();
+      showRolls(pendingRolls);
     }
     if (res === "blocks") {
       blockSel = null;
@@ -1193,7 +1424,7 @@ function scheduleAiTurn(delayMs) {
       return; // Pause: the player assigns blockers and confirms
     }
 
-    // 1. Gameboy cast a spell -> check if Player 1 has a playable Instant!
+    // 1. Vex cast a spell -> check if Player 1 has a playable Instant!
     if (res === "cast" && engine.stack.length > 0) {
       render();
       if (engine.getPlayableInstants(0).length > 0) {
@@ -1214,7 +1445,7 @@ function scheduleAiTurn(delayMs) {
       return;
     }
 
-    // 2. Gameboy just finished MOVE and entered COMBAT -> offer Player 1 an Instant window if they have one!
+    // 2. Vex just finished MOVE and entered COMBAT -> offer Player 1 an Instant window if they have one!
     if (prevPhase === "MOVE" && engine.phase === "COMBAT" && engine.winner === null) {
       if (engine.getPlayableInstants(0).length > 0) {
         waitingForInstantResponse = { kind: "before_combat" };
@@ -1336,7 +1567,7 @@ window.addEventListener("DOMContentLoaded", () => {
     const prevPhase = engine.phase;
     pushUndo();
 
-    // Before Player 1's COMBAT, let Gameboy cast an instant removal/burn if it wants!
+    // Before Player 1's COMBAT, let Vex cast an instant removal/burn if it wants!
     if (engine.mode === "ai" && engine.activePlayer === 0 && prevPhase === "MOVE") {
       engine.nextPhase(); // enters COMBAT
       if (engine.aiMayCastOpponentTurnInstant("before_combat", 1)) {
@@ -1357,7 +1588,7 @@ window.addEventListener("DOMContentLoaded", () => {
       return;
     }
 
-    // End of Player 1's turn (MAIN2 -> Gameboy): let Gameboy cast end-of-turn instant (Opt / Burn)
+    // End of Player 1's turn (MAIN2 -> Vex): let Vex cast end-of-turn instant (Opt / Burn)
     if (engine.mode === "ai" && engine.activePlayer === 0 && prevPhase === "MAIN2") {
       if (engine.aiMayCastOpponentTurnInstant("end_of_turn", 1)) {
         clearUndo();
@@ -1384,6 +1615,9 @@ window.addEventListener("DOMContentLoaded", () => {
   $("btn-undo").addEventListener("click", performUndo);
   $("btn-cam").addEventListener("click", () => scene3d.resetCamera());
   $("dice-tray").addEventListener("click", dismissDiceTray);
+  if ($("btn-battle-skip")) $("btn-battle-skip").addEventListener("click", (e) => { e.stopPropagation(); dismissDiceTray(); });
+  if ($("battle-bar")) $("battle-bar").addEventListener("click", dismissDiceTray);
+  if ($("cp-backdrop")) $("cp-backdrop").addEventListener("click", () => { closeCardPreview(); render(); });
 
   $("btn-log").addEventListener("click", () => $("log-drawer").classList.toggle("hidden"));
   $("btn-close-log").addEventListener("click", () => $("log-drawer").classList.add("hidden"));
@@ -1434,7 +1668,7 @@ window.addEventListener("DOMContentLoaded", () => {
 
       if (p2Txt) {
         currentDeck2 = await importDeckInput(p2Txt, (i, n, name) => {
-          status.textContent = `Importing Gameboy's Deck (${i}/${n}): ${name}...`;
+          status.textContent = `Importing Vex's Deck (${i}/${n}): ${name}...`;
         });
       } else {
         currentDeck2 = buildPreconDeck($("sel-p2-deck").value);
@@ -1544,21 +1778,21 @@ function setupLaunchScreens() {
 }
 
 
-// ---------- Gameboy action narration (presentation only) ----------
-// Each meaningful Gameboy action stays on screen about 2 seconds, the hint banner says what it just did,
-// the hexes involved glow gold/pink, and a short list of this turn's Gameboy actions stays up
+// ---------- Vex action narration (presentation only) ----------
+// Each meaningful Vex action stays on screen about 2 seconds, the hint banner says what it just did,
+// the hexes involved glow gold/pink, and a short list of this turn's Vex actions stays up
 // until the player starts doing things on their own turn.
 const OPP_READ_MS = 2000;   // pause after a meaningful action (land, spell, deploy, move, attack, damage)
 const OPP_MINOR_MS = 1300;  // pause after a small note (phase change, leyline mana)
 const OPP_QUIET_MS = 450;   // steps where nothing visible happened
-const OPP_START_MS = 800;   // beat before Gameboy's first action
+const OPP_START_MS = 800;   // beat before Vex's first action
 let oppNow = "";
 let oppFeed = [];          // [{ text, kind }]
 let oppHighlights = [];    // [{ c, r, mode }]
 let oppLastNote = null;    // { meaningful, events }
 let oppFeedVisible = false;
 let oppTurnActive = false;
-let oppRecap = false;      // Gameboy's turn ended; keep the list until the player acts
+let oppRecap = false;      // Vex's turn ended; keep the list until the player acts
 let oppEngineSeen = null;
 
 function resetOpponentFeed() {
@@ -1576,10 +1810,10 @@ function noteOpponentStep(before, opts = {}) {
   if (!engine || !before || engine.mode !== "ai") return null;
   const note = narrateStep(engine, before, opts);
   oppLastNote = note;
-  // The list only ever shows Gameboy's own actions (including blocks Gameboy makes).
+  // The list only ever shows Vex's own actions (including blocks Vex makes).
   const evs = note.events.filter(e => e.by !== "you");
   if (opts.defense) {
-    // Gameboy acting on the player's turn (blocking, responding with an instant)
+    // Vex acting on the player's turn (blocking, responding with an instant)
     if (evs.length === 0) return note;
   }
   if (evs.length > 0) {
@@ -1643,7 +1877,7 @@ function renderOpponentFeed() {
   if (!show) return;
   const title = $("opp-feed-title");
   const onOppTurn = engine.activePlayer === 1;
-  title.textContent = onOppTurn ? "🤖 Gameboy's turn" : "🤖 Gameboy's last actions";
+  title.textContent = onOppTurn ? "🤖 Vex's turn" : "🤖 Vex's last actions";
   const list = $("opp-feed-list");
   // Show the newest actions, and only whole entries: drop older ones until everything fits (never cut a line).
   let count = Math.min(oppFeed.length, 6);
@@ -1672,7 +1906,7 @@ function updateOpponentFeedLifecycle() {
   if (oppEngineSeen !== engine) { oppEngineSeen = engine; oppActiveSeen = engine.activePlayer; }
   if (engine.activePlayer !== oppActiveSeen) {
     if (engine.activePlayer === 1) {
-      // Gameboy's turn begins: fresh list for this turn
+      // Vex's turn begins: fresh list for this turn
       oppFeed = [];
       oppNow = "";
       oppHighlights = [];
@@ -1680,7 +1914,7 @@ function updateOpponentFeedLifecycle() {
       oppRecap = false;
       oppTurnActive = true;
     } else {
-      // Gameboy's turn ended: keep the list up as a recap until the player acts
+      // Vex's turn ended: keep the list up as a recap until the player acts
       oppTurnActive = false;
       if (oppFeed.length > 0) { oppRecap = true; oppFeedVisible = true; }
       oppHighlights = [];

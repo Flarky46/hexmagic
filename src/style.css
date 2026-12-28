@@ -655,7 +655,7 @@ body.splash-open #hand-drawer,
 body.splash-open #hint-banner,
 body.splash-open #mobile-menu { visibility: hidden; }
 
-/* Gameboy action recap (presentation only) */
+/* Vex action recap (presentation only) */
 #opp-feed {
   position: fixed; left: 10px; top: 150px; z-index: 11; width: 236px;
   background: rgba(30, 18, 18, 0.88); border: 1.5px solid rgba(248, 113, 113, 0.75); border-radius: 12px;
@@ -681,4 +681,238 @@ body.splash-open #mobile-menu { visibility: hidden; }
   #opp-feed-list { max-height: 150px; }
   #opp-feed-list li { font-size: 11.5px; padding: 2px 0; }
   body.insp-open #opp-feed { display: none; }
+}
+
+
+/* ===== Round 2: MTG Arena-style Fanned Hand, Card Preview, Leylines & Battle HUD ===== */
+
+.hand-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 20px; padding: 0 6px; margin-right: 4px;
+  border-radius: 999px; background: #2563eb; color: #fff;
+  font-size: 11px; font-weight: 800; vertical-align: middle;
+}
+
+/* Tidy desktop hand with gentle fan & subtle tuck */
+#hand-drawer {
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.78), rgba(11, 18, 32, 0.96));
+  border-top: 1px solid rgba(148, 163, 184, 0.25);
+}
+#hand-handle { padding: 4px 14px; font-size: 12px; }
+#hand-cards {
+  justify-content: center; align-items: flex-end;
+  padding: 10px 16px 6px; gap: 6px; overflow-y: visible;
+}
+.card-tile {
+  flex: 0 0 92px; height: 124px;
+  transform: translateY(calc(6px + var(--fan-y, 0px) * 0.4)) rotate(calc(var(--fan-rot, 0deg) * 0.35));
+  transform-origin: bottom center;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+.card-tile:hover {
+  transform: translateY(-10px) scale(1.06);
+  z-index: 60 !important;
+}
+.card-tile.playable {
+  border-color: #4ade80;
+  box-shadow: 0 0 14px rgba(74, 222, 128, 0.58), 0 4px 12px rgba(0, 0, 0, 0.45);
+  transform: translateY(calc(1px + var(--fan-y, 0px) * 0.35)) rotate(calc(var(--fan-rot, 0deg) * 0.35));
+}
+.card-tile.selected {
+  transform: translateY(-14px) scale(1.08) !important;
+  border-color: #facc15;
+  box-shadow: 0 0 20px rgba(250, 204, 21, 0.85);
+}
+
+/* Leyline inspector accents */
+.insp-ley { color: #5eead4; font-weight: 700; font-size: 11px; }
+.insp-ley-icon {
+  width: 42px; height: 58px; border-radius: 8px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 26px; background: linear-gradient(135deg, #042f2e, #115e59);
+  border: 1.5px solid #2dd4bf;
+}
+
+/* MTG Arena-style Card Preview */
+#card-preview {
+  position: fixed; inset: 0; z-index: 65;
+  display: flex; align-items: center; justify-content: center;
+  padding: 16px 16px 110px;
+}
+#card-preview.hidden { display: none; }
+.cp-backdrop {
+  position: absolute; inset: 0;
+  background: rgba(5, 12, 10, 0.56); backdrop-filter: blur(3px);
+}
+.cp-card {
+  position: relative; z-index: 1;
+  width: min(320px, 88vw);
+  border-radius: 18px; overflow: hidden;
+  background: linear-gradient(180deg, #162231, #0f172a);
+  border: 2px solid #d6a84f;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.75);
+  animation: cpPop 0.16s ease-out;
+}
+@keyframes cpPop { from { opacity: 0; transform: translateY(16px) scale(0.94); } to { opacity: 1; transform: none; } }
+.cp-art-wrap { width: 100%; max-height: 230px; overflow: hidden; background: #0b1220; display: flex; align-items: center; justify-content: center; }
+.cp-art { width: 100%; height: 230px; object-fit: cover; object-position: top center; display: block; }
+.cp-art-fallback { padding: 36px 16px; font-size: 18px; font-weight: 800; color: #e2e8f0; text-align: center; }
+.cp-body { padding: 12px 14px 14px; }
+.cp-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.cp-name { font-size: 17px; font-weight: 900; color: #f8fafc; }
+.cp-cmc {
+  font-size: 12px; font-weight: 900; color: #fef08a;
+  background: #1e293b; border: 1.5px solid #d6a84f;
+  border-radius: 999px; padding: 2px 9px; flex-shrink: 0;
+}
+.cp-sub { font-size: 11.5px; font-weight: 700; color: #93c5fd; margin-top: 3px; letter-spacing: 0.03em; }
+.cp-text { font-size: 13px; color: #e2e8f0; line-height: 1.4; margin-top: 8px; min-height: 20px; }
+.cp-actions { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.cp-play-btn {
+  flex: 1; padding: 10px 14px; font-size: 14px; font-weight: 800;
+  border-radius: 12px; border: none; cursor: pointer;
+  background: linear-gradient(135deg, #16a34a, #22c55e); color: #fff;
+  box-shadow: 0 4px 14px rgba(34, 197, 94, 0.45);
+}
+.cp-reason { flex: 1; font-size: 12px; font-weight: 700; color: #fca5a5; }
+.cp-close-btn { padding: 10px 14px; border-radius: 12px; font-size: 13px; font-weight: 700; }
+
+/* Pokemon-style Combat Battle HUD */
+body.battle-open #hand-drawer,
+body.battle-open #toolbar,
+body.battle-open #hint-banner,
+body.battle-open #opp-feed,
+body.battle-open #inspector {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: opacity 0.2s ease;
+}
+
+#battle-hud {
+  position: fixed; inset: 0; z-index: 45; pointer-events: none;
+  display: flex; flex-direction: column; justify-content: space-between;
+  padding: 58px 14px 16px;
+}
+#battle-hud.hidden { display: none; }
+
+.battle-plates {
+  display: flex; align-items: center; justify-content: center; gap: 10px;
+  width: 100%; max-width: 680px; margin: 0 auto;
+}
+.battle-plate {
+  flex: 1; max-width: 280px;
+  background: rgba(12, 20, 32, 0.9); backdrop-filter: blur(8px);
+  border: 2px solid #38bdf8; border-radius: 14px;
+  padding: 8px 11px; color: #f8fafc;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+.battle-plate.p-vex { border-color: #f87171; }
+.bp-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; font-size: 10px; font-weight: 800; letter-spacing: 0.06em; }
+.bp-who { color: #93c5fd; }
+.battle-plate.p-vex .bp-who { color: #fca5a5; }
+.bp-badge { background: rgba(250, 204, 21, 0.2); color: #fde047; border: 1px solid rgba(250, 204, 21, 0.55); border-radius: 999px; padding: 1px 6px; font-size: 9.5px; }
+.bp-name { font-size: 14px; font-weight: 900; margin: 2px 0 5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bp-bar-wrap { height: 8px; border-radius: 999px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.bp-bar { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #22c55e, #4ade80); transition: width 0.35s ease-out; }
+.battle-plate.p-vex .bp-bar { background: linear-gradient(90deg, #ef4444, #f87171); }
+.bp-stats { display: flex; justify-content: space-between; font-size: 11.5px; font-weight: 800; color: #e2e8f0; margin-top: 4px; }
+
+.battle-vs {
+  flex: 0 0 auto; font-size: 13px; font-weight: 900; color: #fde047;
+  background: rgba(15, 23, 42, 0.9); border: 1.5px solid #d6a84f;
+  border-radius: 999px; padding: 4px 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5);
+}
+
+.battle-bar {
+  pointer-events: auto; cursor: pointer;
+  width: 100%; max-width: 640px; margin: 0 auto;
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: rgba(12, 20, 32, 0.93); backdrop-filter: blur(8px);
+  border: 2px solid #d6a84f; border-radius: 16px;
+  padding: 10px 14px; color: #f8fafc;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+}
+#battle-hud.ai-roll .battle-bar { border-color: #f87171; }
+.battle-bar-left { flex: 1; min-width: 0; }
+.battle-thresh { font-size: 11.5px; font-weight: 700; color: #93c5fd; margin-bottom: 2px; }
+.battle-result { font-size: 15px; font-weight: 800; color: #fde047; }
+.battle-pills { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+.b-pill {
+  font-size: 11px; font-weight: 800; padding: 2px 7px; border-radius: 999px;
+  background: #1e293b; color: #cbd5e1; border: 1px solid #475569;
+}
+.b-pill.hit { background: rgba(22, 163, 74, 0.25); color: #86efac; border-color: #22c55e; }
+.b-pill.crit { background: rgba(234, 179, 8, 0.28); color: #fef08a; border-color: #facc15; }
+.b-pill.miss { background: rgba(71, 85, 105, 0.35); color: #94a3b8; border-color: #64748b; }
+
+.battle-skip {
+  flex: 0 0 auto; padding: 10px 15px; border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: rgba(30, 41, 59, 0.95); color: #f8fafc;
+  font-size: 13px; font-weight: 800; cursor: pointer;
+}
+.battle-skip:hover { background: #334155; }
+
+/* ===== Mobile Arena-style tucked fanned hand & Battle HUD ===== */
+@media (max-width: 680px) {
+  #hand-drawer {
+    background: linear-gradient(180deg, rgba(11, 19, 16, 0.0) 0%, rgba(11, 19, 16, 0.78) 28%, rgba(10, 16, 14, 0.96) 100%);
+    border-top: none;
+    backdrop-filter: none;
+  }
+  #hand-handle {
+    padding: 2px 10px 0; font-size: 11.5px;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+  }
+  #hand-cards {
+    justify-content: center;
+    align-items: flex-end;
+    overflow-x: auto; overflow-y: visible;
+    padding: 12px 14px 0;
+    gap: 0;
+    height: 82px;
+  }
+  .card-tile {
+    flex: 0 0 68px; height: 94px; padding: 4px;
+    border-radius: 9px;
+    transform: translateY(calc(18px + var(--fan-y, 0px))) rotate(var(--fan-rot, 0deg));
+    transform-origin: bottom center;
+  }
+  .card-tile:not(:first-child) {
+    margin-left: var(--mob-overlap, -18px);
+  }
+  .card-tile.playable {
+    transform: translateY(calc(10px + var(--fan-y, 0px))) rotate(var(--fan-rot, 0deg));
+    border-color: #4ade80;
+    box-shadow: 0 0 12px rgba(74, 222, 128, 0.75), 0 4px 10px rgba(0, 0, 0, 0.55);
+  }
+  .card-tile.instant-ready {
+    transform: translateY(calc(6px + var(--fan-y, 0px))) rotate(var(--fan-rot, 0deg));
+  }
+  .card-tile.selected {
+    transform: translateY(-6px) scale(1.08) !important;
+    border-color: #facc15;
+    box-shadow: 0 0 16px rgba(250, 204, 21, 0.9);
+  }
+  /* Move phase button, inspector & log neatly above the sleeker tucked hand */
+  #toolbar { bottom: 108px; }
+  #inspector { bottom: 108px; }
+  body.insp-open #toolbar { bottom: 204px; }
+  #log-drawer { bottom: 110px; }
+
+  /* Compact Battle HUD on 390px phone */
+  #battle-hud { padding: 54px 8px 12px; }
+  .battle-plates { gap: 6px; }
+  .battle-plate { padding: 6px 8px; border-radius: 12px; }
+  .bp-name { font-size: 12px; }
+  .bp-stats { font-size: 10.5px; }
+  .battle-vs { font-size: 11px; padding: 3px 6px; }
+  .battle-bar { padding: 8px 10px; border-radius: 14px; }
+  .battle-thresh { font-size: 10.5px; }
+  .battle-result { font-size: 13px; }
+  .battle-skip { padding: 8px 11px; font-size: 12px; }
+
+  .cp-card { width: min(310px, 90vw); }
+  .cp-art { height: 195px; }
 }

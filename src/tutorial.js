@@ -14,12 +14,17 @@ export const TUTORIAL_STEPS = [
   {
     icon: "🏰",
     title: "Two towers, 20 HP each",
-    text: "Your blue tower is at the bottom, Gameboy's red tower is at the top. Destroy the enemy tower to win.",
+    text: "Your blue tower is at the bottom, Vex's red tower is at the top. Destroy the enemy tower to win.",
   },
   {
     icon: "🌲",
     title: "Play lands, cast with mana",
-    text: "In a Main Phase, tap a land in your hand to play it (one land per turn). Lands give you mana, and you spend mana to cast creatures and spells.",
+    text: "In a Main Phase, tap a land in your hand to preview and play it (one land per turn). Lands give you mana to cast creatures and spells.",
+  },
+  {
+    icon: "💎",
+    title: "Fight for the Leylines",
+    text: "The two glowing crystal hexes on the sides are Leylines. Have a creature standing on one at the start of your turn for +1 extra mana (up to +2 for both).",
   },
   {
     icon: "🛡️",
@@ -39,17 +44,17 @@ export const TUTORIAL_STEPS = [
   {
     icon: "🛡️",
     title: "Defender assigns blockers",
-    text: "After attackers are confirmed, the defender can block. A blocked attack hits the blocker instead of its target. When Gameboy attacks, you choose the blocks.",
+    text: "After attackers are confirmed, the defender can block. A blocked attack hits the blocker instead of its target. When Vex attacks, you choose the blocks.",
   },
   {
     icon: "🎲",
-    title: "Dice decide hits",
-    text: "An attacker rolls dice equal to its Power. Melee hits on 3+, a 2-hex charge hits on 2+, and ranged shots from 2 hexes hit on 4+. Every 6 is a crit for 2 damage.",
+    title: "3D battle dice decide hits",
+    text: "Each fight zooms in and rolls 1d6 per Power. Melee hits on 3+, a 2-hex charge hits on 2+, and ranged shots hit on 4+. Every 6 is a crit for 2 damage.",
   },
   {
     icon: "🔁",
     title: "You're ready!",
-    text: "Each turn goes Main 1 → Move → Combat → Main 2, then Gameboy takes a turn. You can skip this tutorial anytime and replay it later from the menu (Tutorial).",
+    text: "Each turn goes Main 1 → Move → Combat → Main 2, then Vex takes a turn. You can skip this tutorial anytime and replay it later from the menu (Tutorial).",
   },
 ];
 

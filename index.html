@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⬡</text></svg>" />
-  <title>HexMagic — Play vs Gameboy</title>
-  <script type="module" crossorigin src="./assets/index-BeQYZqlg.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-B_1b7f-p.css">
+  <title>HexMagic — Play vs Vex</title>
+  <script type="module" crossorigin src="./assets/index-Cmlx7f-6.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-BQPp6l99.css">
 </head>
 <body>
   <div id="app">
@@ -31,8 +31,8 @@
       </div>
 
       <div class="player-pill p2" id="p2-pill">
-        <div class="p-name" id="p2-name">Gameboy</div>
-        <div class="p-stats"><span class="p-compact-name" id="p2-compact-name">Gameboy · </span><span id="p2-hp">20</span><span class="p-extra"> HP · <span id="p2-mana">0/0</span> Mana</span></div>
+        <div class="p-name" id="p2-name">Vex</div>
+        <div class="p-stats"><span class="p-compact-name" id="p2-compact-name">Vex · </span><span id="p2-hp">20</span><span class="p-extra"> HP · <span id="p2-mana">0/0</span> Mana</span></div>
       </div>
 
       <button id="btn-menu" class="menu-toggle" type="button" title="Menu" aria-label="Open menu" aria-expanded="false">☰</button>
@@ -61,9 +61,9 @@
       <button id="btn-next" class="btn-primary">Move →</button>
     </div>
 
-    <!-- Gameboy action recap: short running list of what Gameboy did this turn -->
+    <!-- Vex action recap: short running list of what Vex did this turn -->
     <aside id="opp-feed" class="hidden" aria-live="polite">
-      <div id="opp-feed-title">🤖 Gameboy's turn</div>
+      <div id="opp-feed-title">🤖 Vex's turn</div>
       <ol id="opp-feed-list"></ol>
       <div id="opp-feed-more" class="hidden"></div>
     </aside>
@@ -85,6 +85,40 @@
 
     <!-- Dice Tray Overlay -->
     <div id="dice-tray" class="hidden" title="Tap to dismiss"></div>
+
+    <!-- Pokemon-style Combat Battle HUD (shown during zoomed battle camera) -->
+    <div id="battle-hud" class="hidden" role="region" aria-label="Combat battle view">
+      <div class="battle-plates">
+        <div class="battle-plate" id="battle-att-plate"></div>
+        <div class="battle-vs" aria-hidden="true">VS</div>
+        <div class="battle-plate" id="battle-def-plate"></div>
+      </div>
+      <div class="battle-bar" id="battle-bar">
+        <div class="battle-bar-left">
+          <div class="battle-thresh" id="battle-thresh"></div>
+          <div class="battle-result" id="battle-result">Rolling 3D dice…</div>
+          <div class="battle-pills" id="battle-pills"></div>
+        </div>
+        <button id="btn-battle-skip" class="battle-skip" type="button">Skip ⏭</button>
+      </div>
+    </div>
+
+    <!-- MTG Arena-style Card Preview (big readable card with Play/Cast) -->
+    <div id="card-preview" class="hidden" role="dialog" aria-modal="false" aria-label="Card preview">
+      <div class="cp-backdrop" id="cp-backdrop"></div>
+      <div class="cp-card">
+        <div class="cp-art-wrap" id="cp-art-wrap"></div>
+        <div class="cp-body">
+          <div class="cp-head">
+            <span class="cp-name" id="cp-name"></span>
+            <span class="cp-cmc" id="cp-cmc"></span>
+          </div>
+          <div class="cp-sub" id="cp-sub"></div>
+          <div class="cp-text" id="cp-text"></div>
+          <div class="cp-actions" id="cp-actions"></div>
+        </div>
+      </div>
+    </div>
 
     <!-- Card / Unit Inspector -->
     <div id="inspector" class="hidden">
@@ -135,7 +169,7 @@
         <div class="mode-row">
           <label>Opponent Mode</label>
           <select id="sel-mode">
-            <option value="ai">🤖 Play vs Gameboy (AI)</option>
+            <option value="ai">🤖 Play vs Vex (AI)</option>
             <option value="hotseat">👥 2-Player Hotseat (Same Device)</option>
           </select>
         </div>
@@ -152,14 +186,14 @@
             <textarea id="txt-p1-import" rows="5" placeholder="Paste a Moxfield URL (https://moxfield.com/decks/...) or card list:&#10;4 Lightning Bolt&#10;4 Goblin Guide&#10;20 Mountain"></textarea>
           </div>
           <div class="deck-col">
-            <label>Gameboy's Built-in Deck</label>
+            <label>Vex's Built-in Deck</label>
             <select id="sel-p2-deck">
               <option value="Azorius Control" selected>Azorius Control (U/W Spells &amp; Flyers)</option>
               <option value="Rakdos Midrange">Rakdos Midrange (B/R Deathtouch &amp; PW)</option>
               <option value="Gruul Aggro">Gruul Aggro (R/G Creatures &amp; Burn)</option>
             </select>
-            <label>Or Paste Moxfield URL / Decklist (Gameboy's Deck)</label>
-            <textarea id="txt-p2-import" rows="5" placeholder="Optional: paste a Moxfield URL or card list for Gameboy..."></textarea>
+            <label>Or Paste Moxfield URL / Decklist (Vex's Deck)</label>
+            <textarea id="txt-p2-import" rows="5" placeholder="Optional: paste a Moxfield URL or card list for Vex..."></textarea>
           </div>
         </div>
         <p class="import-note">Note: Moxfield often blocks direct URL fetches from the browser. If a URL is blocked, open your deck on Moxfield → <strong>More → Export → Copy for MTGO/Arena</strong> and paste the list above.</p>
@@ -179,7 +213,8 @@
         </div>
         <div class="rules-body">
           <ul>
-            <li><strong>Goal:</strong> Destroy Gameboy's Tower (20 HP).</li>
+            <li><strong>Goal:</strong> Destroy Vex's Tower (20 HP).</li>
+            <li><strong>💎 Leylines:</strong> Control either glowing crystal hex with a creature at the start of your turn for <strong>+1 extra mana</strong> (+2 for both).</li>
             <li><strong>Turn Flow:</strong> Main 1 → Move → Combat → Main 2.</li>
             <li><strong>Deploy:</strong> Creatures deploy within 2 hexes of your Tower (or adjacent to your Planeswalker).</li>
             <li><strong>Leylines (Teal Hexes):</strong> Hold a Leyline at the start of your turn for +1 bonus mana.</li>
@@ -187,7 +222,7 @@
             <li><strong>Combat &amp; Blockers:</strong> Attackers declare their attacks and targets first. Then the defender may assign blockers. A unit can block an attacker adjacent to it, or up to 2 hexes away if the blocker is Ranged. Only <strong>Flying</strong> or <strong>Reach</strong> units can block a Flyer (Tower Garrison defenders can still intercept Flyers attacking their Tower). A blocked attack is redirected onto the blocker; unblocked attacks hit their declared target. Then dice resolve.</li>
             <li><strong>Combat Dice (d6):</strong> Roll dice equal to Power. Melee hits on <strong>3+</strong> (<strong>2+</strong> on Charge). Ranged (2 hexes) hits on <strong>4+</strong> with no counter-strike. <strong>Every 6 Crits for 2 dmg!</strong></li>
             <li><strong>Tower Garrison:</strong> Ground defenders adjacent to their own Tower can intercept &amp; counter-strike Flyers.</li>
-            <li><strong>Instants &amp; Stack:</strong> When Gameboy casts a spell or enters Combat, you'll get a prompt if you have a playable Instant!</li>
+            <li><strong>Instants &amp; Stack:</strong> When Vex casts a spell or enters Combat, you'll get a prompt if you have a playable Instant!</li>
           </ul>
         </div>
       </div>
@@ -197,7 +232,7 @@
       <div class="splash-card">
         <div class="splash-hex" aria-hidden="true">⬡</div>
         <h1 id="splash-title" class="splash-title">Hex<span>Magic</span></h1>
-        <p class="splash-tag">Magic meets the battlefield · Play vs Gameboy</p>
+        <p class="splash-tag">Magic meets the battlefield · Play vs Vex</p>
         <button id="splash-start" class="splash-btn splash-start" type="button">▶ Start Game</button>
         <button id="splash-tutorial" class="splash-btn splash-how" type="button">📖 How to Play</button>
         <p class="splash-foot">Playtest build</p>

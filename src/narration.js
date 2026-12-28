@@ -1,4 +1,4 @@
-// Presentation-only narration of Gameboy's actions, so the player can follow the opponent's turn.
+// Presentation-only narration of Vex's actions, so the player can follow the opponent's turn.
 // Reads engine state before/after each AI step and turns the difference into plain sentences.
 // It never changes rules, AI decisions, or game state.
 
@@ -27,17 +27,17 @@ export function snapshotForNarration(engine) {
   };
 }
 
-function towerName(owner) { return owner === 0 ? "your Tower" : "Gameboy's Tower"; }
+function towerName(owner) { return owner === 0 ? "your Tower" : "Vex's Tower"; }
 
 export function placeWords(engine, c, r) {
   const you = engine.players[0].tower, gb = engine.players[1].tower;
   if (c === you.c && r === you.r) return "on your Tower";
-  if (c === gb.c && r === gb.r) return "on Gameboy's Tower";
+  if (c === gb.c && r === gb.r) return "on Vex's Tower";
   if (LEYLINES.some(l => l.c === c && l.r === r)) return "on a Leyline";
   const dy = hexDist({ c, r }, you), dg = hexDist({ c, r }, gb);
-  if (dg === 1) return "right next to Gameboy's Tower";
+  if (dg === 1) return "right next to Vex's Tower";
   if (dy === 1) return "right next to your Tower";
-  if (dg === 2) return "near Gameboy's Tower";
+  if (dg === 2) return "near Vex's Tower";
   if (dy === 2) return "near your Tower";
   return "in the middle of the board";
 }
@@ -81,32 +81,32 @@ export function narrateStep(engine, before, opts = {}) {
     const l = raw;
     let m;
     if ((m = l.match(/^(.+) played (.+) \((\d+) lands\)\.$/))) {
-      if (m[1] !== "Gameboy") continue;
-      events.push({ by: "gb", text: "Gameboy played a land: " + m[2] + " (" + m[3] + " land" + (m[3] === "1" ? "" : "s") + " now).", hexes: [], kind: "land" });
-    } else if ((m = l.match(/^Gameboy tapped (.+) for \+1 mana\.$/))) {
+      if (m[1] !== "Vex") continue;
+      events.push({ by: "gb", text: "Vex played a land: " + m[2] + " (" + m[3] + " land" + (m[3] === "1" ? "" : "s") + " now).", hexes: [], kind: "land" });
+    } else if ((m = l.match(/^Vex tapped (.+) for \+1 mana\.$/))) {
       const u = unitByName(m[1], 1);
-      events.push({ by: "gb", text: "Gameboy tapped " + m[1] + " for +1 mana.", hexes: hx(u), kind: "mana" });
+      events.push({ by: "gb", text: "Vex tapped " + m[1] + " for +1 mana.", hexes: hx(u), kind: "mana" });
     } else if ((m = l.match(/^(.+) cast (.+) → on the Stack!$/))) {
-      if (m[1] !== "Gameboy") continue;
+      if (m[1] !== "Vex") continue;
       const item = after.stack.find(s => s.caster === 1 && s.name === m[2]) || before.stack.find(s => s.caster === 1 && s.name === m[2]);
       const tw = spellTargetWords(engine, item, before, after);
-      events.push({ by: "gb", text: "Gameboy cast " + m[2] + (tw.words ? " " + tw.words : "") + ".", hexes: tw.hexes, kind: "cast" });
+      events.push({ by: "gb", text: "Vex cast " + m[2] + (tw.words ? " " + tw.words : "") + ".", hexes: tw.hexes, kind: "cast" });
     } else if ((m = l.match(/^(.+) countered (.+)!$/))) {
       events.push({ by: "gb", text: m[1] + " countered " + m[2] + ", so " + m[2] + " did nothing.", hexes: [], kind: "spell" });
     } else if ((m = l.match(/^(.+) deployed at \((\d+),(\d+)\)\.$/))) {
       const c = +m[2] - 1, r = +m[3] - 1;
       const u = after.units.find(x => x.c === c && x.r === r);
       if (u && u.owner !== 1) continue;
-      events.push({ by: "gb", text: "Gameboy deployed " + m[1] + " " + placeWords(engine, c, r) + ".", hexes: [[c, r]], kind: "deploy" });
-    } else if ((m = l.match(/^Gameboy drew a card from (.+)\.$/))) {
-      events.push({ by: "gb", text: "Gameboy drew a card from " + m[1] + ".", hexes: [], kind: "minor" });
+      events.push({ by: "gb", text: "Vex deployed " + m[1] + " " + placeWords(engine, c, r) + ".", hexes: [[c, r]], kind: "deploy" });
+    } else if ((m = l.match(/^Vex drew a card from (.+)\.$/))) {
+      events.push({ by: "gb", text: "Vex drew a card from " + m[1] + ".", hexes: [], kind: "minor" });
     } else if ((m = l.match(/^(.+) resolved as a 3D (Relic|Shrine)!$/))) {
       const u = after.units.find(x => x.name === m[1] && x.owner === 1);
       if (!u && !before.stack.some(s => s.name === m[1] && s.caster === 1)) continue;
-      events.push({ by: "gb", text: "Gameboy put " + m[1] + " (" + m[2] + ") on the board" + (u ? " " + placeWords(engine, u.c, u.r) : "") + ".", hexes: hx(u), kind: "deploy" });
+      events.push({ by: "gb", text: "Vex put " + m[1] + " (" + m[2] + ") on the board" + (u ? " " + placeWords(engine, u.c, u.r) : "") + ".", hexes: hx(u), kind: "deploy" });
     } else if ((m = l.match(/^(.+) resolved (.+) \(drew (\d+)\)\.$/))) {
-      if (m[1] !== "Gameboy") continue;
-      events.push({ by: "gb", text: m[2] + " resolved: Gameboy drew " + m[3] + " card" + (m[3] === "1" ? "" : "s") + ".", hexes: [], kind: "spell" });
+      if (m[1] !== "Vex") continue;
+      events.push({ by: "gb", text: m[2] + " resolved: Vex drew " + m[3] + " card" + (m[3] === "1" ? "" : "s") + ".", hexes: [], kind: "spell" });
     } else if ((m = l.match(/^(.+) got \+(\d+)\/\+(\d+)!$/))) {
       const u = unitByName(m[1]);
       events.push({ by: "gb", text: m[1] + " got +" + m[2] + "/+" + m[3] + ".", hexes: hx(u), kind: "spell" });
@@ -140,7 +140,7 @@ export function narrateStep(engine, before, opts = {}) {
       const from = prev ? placeWords(engine, prev.c, prev.r) : null;
       const to = placeWords(engine, c, r);
       const spot = (w) => w.startsWith("near ") ? "a spot " + w : (w.startsWith("on ") ? "a hex " + w : (w.startsWith("in ") ? w.slice(3) : w));
-      let text = "Gameboy moved " + m[1] + (from && from !== to ? " from " + spot(from) : "") + " to " + spot(to) + ".";
+      let text = "Vex moved " + m[1] + (from && from !== to ? " from " + spot(from) : "") + " to " + spot(to) + ".";
       if (m[4]) text += " It charged!";
       const hexes = [[c, r]];
       if (prev) hexes.push([prev.c, prev.r]);
@@ -152,7 +152,7 @@ export function narrateStep(engine, before, opts = {}) {
       const tgt = m[2] === "Your Tower" ? "your Tower" : m[2];
       const hexes = hx(att);
       if (d) hexes.push([d.target.c, d.target.r]);
-      events.push({ by: "gb", text: "Gameboy's " + m[1] + " declared an attack on " + tgt + ".", hexes, kind: "attack" });
+      events.push({ by: "gb", text: "Vex's " + m[1] + " declared an attack on " + tgt + ".", hexes, kind: "attack" });
     } else if (/assign blockers\.$/.test(l)) {
       // the hint banner covers this prompt
     } else if ((m = l.match(/^(.+)'s attack on (.+) fizzled/))) {
@@ -160,20 +160,20 @@ export function narrateStep(engine, before, opts = {}) {
     } else if ((m = l.match(/^🛡 (.+) blocks (.+)!/))) {
       const b = unitByName(m[1]);
       const a = unitByName(m[2]);
-      const who = b && b.owner === 1 ? "Gameboy's " : "Your ";
+      const who = b && b.owner === 1 ? "Vex's " : "Your ";
       events.push({ by: (b && b.owner === 1) ? "gb" : "you", text: who + m[1] + " blocks " + m[2] + ", so the attack hits " + m[1] + " instead.", hexes: [...hx(b), ...hx(a)], kind: "block" });
     } else if ((m = l.match(/^(.+?) (CHARGED )?attacked (.+) for (\d+) dmg \((\d+) HP left\)!$/))) {
       const att = unitByName(m[1]);
       const tgt = m[3] === "Your Tower" ? "your Tower" : m[3];
       const hexes = hx(att);
-      const tw = m[3] === "Your Tower" ? engine.players[0].tower : (m[3] === "Gameboy's Tower" ? engine.players[1].tower : null);
+      const tw = m[3] === "Your Tower" ? engine.players[0].tower : (m[3] === "Vex's Tower" ? engine.players[1].tower : null);
       if (tw) hexes.push([tw.c, tw.r]);
-      const ownerWord = att ? (att.owner === 1 ? "Gameboy's " : "Your ") : "";
+      const ownerWord = att ? (att.owner === 1 ? "Vex's " : "Your ") : "";
       events.push({ by: att ? (att.owner === 1 ? "gb" : "you") : "gb", text: ownerWord + m[1] + (m[2] ? " charged and" : "") + " hit " + tgt + " for " + m[4] + " damage (" + m[5] + " HP left).", hexes, kind: "damage" });
     } else if ((m = l.match(/^(.+?) (CHARGED )?hit (.+) for (\d+)( \(Deathtouch!\))?( \| Counter: (\d+))?$/))) {
       const att = unitByName(m[1]);
       const def = unitByName(m[3]);
-      const ownerWord = att ? (att.owner === 1 ? "Gameboy's " : "Your ") : "";
+      const ownerWord = att ? (att.owner === 1 ? "Vex's " : "Your ") : "";
       let text = ownerWord + m[1] + (m[2] ? " charged and" : "") + " hit " + m[3] + " for " + m[4] + " damage" + (m[5] ? " (Deathtouch)" : "") + ".";
       if (m[7] != null) text += " " + m[3] + " struck back for " + m[7] + ".";
       events.push({ by: att ? (att.owner === 1 ? "gb" : "you") : "gb", text, hexes: [...hx(att), ...hx(def)], kind: "damage" });
@@ -183,8 +183,8 @@ export function narrateStep(engine, before, opts = {}) {
       events.push({ by: lastBy, text: m[1] + " was destroyed by the counter-strike.", hexes: [], kind: "damage" });
     } else if ((m = l.match(/^Trample dealt (\d+) excess damage to (.+)'s Tower \((\d+) HP\)!$/))) {
       events.push({ by: lastBy, text: "Trample dealt " + m[1] + " extra damage to " + (m[2] === "You" ? "your" : m[2] + "'s") + " Tower (" + m[3] + " HP left).", hexes: [], kind: "damage" });
-    } else if ((m = l.match(/^Gameboy gained \+(\d+) Leyline mana!$/))) {
-      events.push({ by: "gb", text: "Gameboy gained +" + m[1] + " mana from a Leyline.", hexes: LEYLINES.map(x => [x.c, x.r]), kind: "minor" });
+    } else if ((m = l.match(/^Vex gained \+(\d+) Leyline mana!$/))) {
+      events.push({ by: "gb", text: "Vex gained +" + m[1] + " mana from a Leyline.", hexes: LEYLINES.map(x => [x.c, x.r]), kind: "minor" });
     } else if (/WINS!|decked out/.test(l)) {
       events.push({ by: /^You /.test(l.replace(/🏆\s*/, "")) ? "you" : "gb", text: l.replace(/🏆\s*/, ""), hexes: [], kind: "damage" });
     }

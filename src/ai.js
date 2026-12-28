@@ -1,4 +1,4 @@
-// HexMagic Tactical AI ("Gameboy")
+// HexMagic Tactical AI ("Vex")
 // Supports playing either seat (playerIdx 0 or 1) for both live play and AI-vs-AI benchmarking.
 
 import { COLS, ROWS, LEYLINES, hexDist, hexNeighbors } from "./engine.js";

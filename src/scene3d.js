@@ -99,6 +99,62 @@ function makeSkyTexture() {
   return tex;
 }
 
+
+const _dieTexCache = new Map();
+function getDieFaceTexture(val, tint = "normal") {
+  const key = val + ":" + tint;
+  if (_dieTexCache.has(key)) return _dieTexCache.get(key);
+  const c = document.createElement("canvas");
+  c.width = 128; c.height = 128;
+  const ctx = c.getContext("2d");
+  const bg = tint === "crit" ? "#fef3c7" : (tint === "hit" ? "#dcfce7" : (tint === "miss" ? "#e2e8f0" : "#f8fafc"));
+  const border = tint === "crit" ? "#d97706" : (tint === "hit" ? "#16a34a" : (tint === "miss" ? "#64748b" : "#94a3b8"));
+  const pip = tint === "crit" ? "#b45309" : (tint === "hit" ? "#15803d" : (tint === "miss" ? "#475569" : "#0f172a"));
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 128, 128);
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.roundRect(7, 7, 114, 114, 18);
+  ctx.stroke();
+
+  const coords = {
+    1: [[64, 64]],
+    2: [[36, 36], [92, 92]],
+    3: [[36, 36], [64, 64], [92, 92]],
+    4: [[36, 36], [92, 36], [36, 92], [92, 92]],
+    5: [[36, 36], [92, 36], [64, 64], [36, 92], [92, 92]],
+    6: [[36, 32], [92, 32], [36, 64], [92, 64], [36, 96], [92, 96]],
+  };
+  ctx.fillStyle = pip;
+  for (const [px, py] of coords[val] || []) {
+    ctx.beginPath();
+    ctx.arc(px, py, val === 1 ? 14 : 11, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  _dieTexCache.set(key, tex);
+  return tex;
+}
+
+// BoxGeometry material order: [+X, -X, +Y, -Y, +Z, -Z] -> faces [3, 4, 1, 6, 2, 5]
+const DIE_FACE_ORDER = [3, 4, 1, 6, 2, 5];
+function dieQuatForTop(val, yaw = 0) {
+  const e = new THREE.Euler(0, 0, 0, "XYZ");
+  if (val === 1) e.set(0, 0, 0);
+  else if (val === 6) e.set(Math.PI, 0, 0);
+  else if (val === 2) e.set(-Math.PI / 2, 0, 0);
+  else if (val === 5) e.set(Math.PI / 2, 0, 0);
+  else if (val === 3) e.set(0, 0, Math.PI / 2);
+  else if (val === 4) e.set(0, 0, -Math.PI / 2);
+  const qFace = new THREE.Quaternion().setFromEuler(e);
+  const qYaw = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+  return qYaw.multiply(qFace);
+}
+
 export class HexScene3D {
   constructor(container, onHexClick) {
     this.container = container;
@@ -164,7 +220,11 @@ export class HexScene3D {
     this.stackGroup = new THREE.Group();
     this.vfxGroup = new THREE.Group();
     this.towerGroup = new THREE.Group();
-    this.scene.add(this.unitGroup, this.stackGroup, this.vfxGroup, this.towerGroup);
+    this.battleDiceGroup = new THREE.Group();
+    this.scene.add(this.unitGroup, this.stackGroup, this.vfxGroup, this.towerGroup, this.battleDiceGroup);
+    this.leylineRefs = [];
+    this.battleCam = { active: false, saved: null, camTween: null, focusMid: null, camSide: null };
+    this.battleDice = [];
 
     this.towerRefs = [null, null];
     this.unitViews = new Map();
@@ -207,7 +267,7 @@ export class HexScene3D {
     const isPortrait = aspect < 0.92;
 
     if (isPortrait) {
-      // Portrait phone view: P1 Tower (3,0, blue) at BOTTOM, Gameboy Tower (3,6, red) at TOP,
+      // Portrait phone view: P1 Tower (3,0, blue) at BOTTOM, Vex Tower (3,6, red) at TOP,
       // Leylines mirrored left & right, flat-top hex tiles. Look along +Z from -Z.
       const fov = 44;
       this.camera.fov = fov;
@@ -229,7 +289,7 @@ export class HexScene3D {
       );
       this.controls.target.set(0, 0.2, targetZ);
     } else {
-      // Landscape / Desktop view: same north-south orientation (You bottom, Gameboy top)
+      // Landscape / Desktop view: same north-south orientation (You bottom, Vex top)
       const fov = 42;
       this.camera.fov = fov;
       this.camera.aspect = aspect;
@@ -295,10 +355,54 @@ export class HexScene3D {
         this.hexPickables.push(mesh);
 
         if (isLey) {
-          const rMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, side: THREE.DoubleSide, transparent: true, opacity: 0.85 });
+          const leyGrp = new THREE.Group();
+          leyGrp.position.set(pos.x, HEX_H / 2, pos.z);
+
+          // Glowing rune rim
+          const rMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
           const ring = new THREE.Mesh(ringGeo, rMat);
-          ring.position.set(pos.x, HEX_H / 2 + 0.018, pos.z);
-          this.scene.add(ring);
+          ring.position.y = 0.018;
+          leyGrp.add(ring);
+
+          // Shimmering mana-well pool disc
+          const poolMat = new THREE.MeshBasicMaterial({ color: 0x14b8a6, transparent: true, opacity: 0.34, side: THREE.DoubleSide });
+          const pool = new THREE.Mesh(new THREE.CircleGeometry(HEX_RADIUS * 0.72, 6), poolMat);
+          pool.rotation.x = -Math.PI / 2;
+          pool.rotation.z = Math.PI / 6;
+          pool.position.y = 0.014;
+          leyGrp.add(pool);
+
+          // Pulse ring that rises when controlled
+          const pulseMat = new THREE.MeshBasicMaterial({ color: 0x5eead4, transparent: true, opacity: 0.0, side: THREE.DoubleSide });
+          const pulseRing = new THREE.Mesh(new THREE.RingGeometry(HEX_RADIUS * 0.65, HEX_RADIUS * 0.82, 6), pulseMat);
+          pulseRing.rotation.x = -Math.PI / 2;
+          pulseRing.position.y = 0.03;
+          leyGrp.add(pulseRing);
+
+          // 3 small glowing floating mana crystals around the outer rim (leaves center clear for creatures)
+          const crystalOrbit = new THREE.Group();
+          const crystals = [];
+          const cryGeo = new THREE.OctahedronGeometry(0.19, 0);
+          for (let k = 0; k < 3; k++) {
+            const ang = (k * Math.PI * 2) / 3 + 0.4;
+            const cMat = new THREE.MeshStandardMaterial({
+              color: 0x5eead4, emissive: 0x14b8a6, emissiveIntensity: 0.85, roughness: 0.15, metalness: 0.2,
+            });
+            const cry = new THREE.Mesh(cryGeo, cMat);
+            cry.scale.set(0.85, 1.5, 0.85);
+            cry.position.set(Math.cos(ang) * 0.74, 0.42, Math.sin(ang) * 0.74);
+            crystalOrbit.add(cry);
+            crystals.push({ mesh: cry, mat: cMat, phase: k * 2.1 });
+          }
+          leyGrp.add(crystalOrbit);
+
+          // Always-readable floating "+1 MANA" label
+          const label = makeTextSprite("💎 +1 MANA", "#042f2e", "#2dd4bf", "#ccfbf1", 0.86);
+          label.position.set(0, 0.56, -0.78);
+          leyGrp.add(label);
+
+          this.scene.add(leyGrp);
+          this.leylineRefs.push({ c, r, grp: leyGrp, rMat, poolMat, pulseRing, pulseMat, crystalOrbit, crystals, label, lastOwner: -2 });
         }
       }
     }
@@ -404,13 +508,13 @@ export class HexScene3D {
       const manaGroup = new THREE.Group();
       grp.add(manaGroup);
 
-      const label = idx === 0 ? "YOU · 20 HP" : "GAMEBOY · 20 HP";
+      const label = idx === 0 ? "YOU · 20 HP" : "VEX · 20 HP";
       const hpSprite = makeTextSprite(label, idx === 0 ? "#1e3a8a" : "#7f1d1d", idx === 0 ? "#60a5fa" : "#f87171", "#ffffff", 1.28);
       hpSprite.position.y = 3.05;
       grp.add(hpSprite);
 
       this.towerGroup.add(grp);
-      this.towerRefs[idx] = { grp, crystal, manaGroup, hpSprite, lastHp: 20, lastLands: 0, lastName: idx === 0 ? "YOU" : "GAMEBOY" };
+      this.towerRefs[idx] = { grp, crystal, manaGroup, hpSprite, lastHp: 20, lastLands: 0, lastName: idx === 0 ? "YOU" : "VEX" };
     });
   }
 
@@ -538,8 +642,38 @@ export class HexScene3D {
     return grp;
   }
 
+  updateLeylines(engine) {
+    for (const ref of this.leylineRefs) {
+      const occ = engine.units.find(u => u.isCombatant && u.c === ref.c && u.r === ref.r);
+      const owner = occ ? occ.owner : null;
+      if (ref.lastOwner === owner) continue;
+      ref.lastOwner = owner;
+      const col = owner === 0 ? 0x38bdf8 : (owner === 1 ? 0xf87171 : 0x2dd4bf);
+      const em = owner === 0 ? 0x0284c7 : (owner === 1 ? 0xdc2626 : 0x14b8a6);
+      ref.rMat.color.setHex(col);
+      ref.poolMat.color.setHex(col);
+      ref.poolMat.opacity = owner !== null ? 0.52 : 0.34;
+      ref.pulseMat.color.setHex(col);
+      for (const cr of ref.crystals) {
+        cr.mat.color.setHex(col);
+        cr.mat.emissive.setHex(em);
+        cr.mat.emissiveIntensity = owner !== null ? 1.15 : 0.85;
+      }
+      ref.grp.remove(ref.label);
+      if (ref.label.material.map) ref.label.material.map.dispose();
+      ref.label.material.dispose();
+      const txt = owner === 0 ? "💎 +1 MANA · YOU" : (owner === 1 ? "💎 +1 MANA · VEX" : "💎 +1 MANA");
+      const bg = owner === 0 ? "#0c4a6e" : (owner === 1 ? "#7f1d1d" : "#042f2e");
+      const bd = owner === 0 ? "#38bdf8" : (owner === 1 ? "#f87171" : "#2dd4bf");
+      ref.label = makeTextSprite(txt, bg, bd, "#f0fdfa", 0.84);
+      ref.label.position.set(0, 0.56, -0.78);
+      ref.grp.add(ref.label);
+    }
+  }
+
   syncState(engine, highlights = {}) {
     this.updateTowers(engine.players);
+    this.updateLeylines(engine);
 
     const hlColors = {
       deploy: 0x22c55e,
@@ -553,7 +687,7 @@ export class HexScene3D {
       blocker: 0x4ade80,
       blockable: 0xf472b6,
       blocking: 0x38bdf8,
-      opp: 0xfde047, // Gameboy's latest action (presentation only)
+      opp: 0xfde047, // Vex's latest action (presentation only)
       oppfrom: 0xfbbf24,
       opptarget: 0xfb7185,
     };
@@ -696,7 +830,7 @@ export class HexScene3D {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    this.resetCamera();
+    if (!this.battleCam.active) this.resetCamera();
   }
 
 
@@ -986,6 +1120,239 @@ export class HexScene3D {
     this.pendingAttacks.delete(fxId);
   }
 
+  // ---------- Pokemon-style Combat Camera & 3D Tumbling Dice ----------
+  isBattleCameraActive() {
+    return !!this.battleCam.active;
+  }
+
+  tweenCameraTo(pos, target, fov, durMs = 360, onDone = null) {
+    const p0 = this.camera.position.clone();
+    const t0 = this.controls.target.clone();
+    const f0 = this.camera.fov;
+    const p1 = pos.clone();
+    const t1 = target.clone();
+    const f1 = fov;
+    this.battleCam.camTween = {
+      t0: performance.now(), dur: durMs,
+      update: (k) => {
+        const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+        this.camera.position.lerpVectors(p0, p1, e);
+        this.controls.target.lerpVectors(t0, t1, e);
+        this.camera.fov = f0 + (f1 - f0) * e;
+        this.camera.updateProjectionMatrix();
+        this.camera.lookAt(this.controls.target);
+      },
+      done: onDone,
+    };
+  }
+
+  enterBattleCamera(fxId) {
+    const p = this.pendingAttacks.get(fxId);
+    if (!p || !p.ev || !p.ev.attackerHex || !p.ev.targetHex) return false;
+    const ev = p.ev;
+    if (!this.battleCam.active) {
+      this.battleCam.saved = {
+        pos: this.camera.position.clone(),
+        target: this.controls.target.clone(),
+        fov: this.camera.fov,
+      };
+    }
+    this.battleCam.active = true;
+    this.controls.enabled = false;
+
+    const aPos = hexToWorld(ev.attackerHex.c, ev.attackerHex.r);
+    const dPos = hexToWorld(ev.targetHex.c, ev.targetHex.r);
+    const mid = aPos.clone().add(dPos).multiplyScalar(0.5);
+
+    const dir = dPos.clone().sub(aPos);
+    dir.y = 0;
+    const sep = Math.max(1.2, dir.length());
+    if (dir.lengthSq() < 0.001) dir.set(0, 0, 1);
+    dir.normalize();
+
+    // Rotate attacker and defender meshes to face each other
+    const attGrp = this.viewGroup(ev.attackerId);
+    if (attGrp) attGrp.rotation.y = Math.atan2(dir.x, dir.z);
+    if (ev.targetKind !== "tower" && ev.targetUnitId != null) {
+      const defGrp = this.viewGroup(ev.targetUnitId);
+      if (defGrp) defGrp.rotation.y = Math.atan2(-dir.x, -dir.z);
+    }
+
+    // Side-on perpendicular vector; pick the side closer to the current camera so it feels natural
+    const s1 = new THREE.Vector3(-dir.z, 0, dir.x);
+    const s2 = new THREE.Vector3(dir.z, 0, -dir.x);
+    const camDir = this.camera.position.clone().sub(mid); camDir.y = 0;
+    const side = camDir.dot(s1) >= camDir.dot(s2) ? s1 : s2;
+
+    const isPortrait = this.isPortraitView();
+    const dist = (isPortrait ? 8.2 : 6.0) + Math.min(2.4, (sep - 1.5) * 0.8);
+    const height = isPortrait ? 3.55 : 2.65;
+    const fov = isPortrait ? 44 : 38;
+
+    const camPos = mid.clone().addScaledVector(side, dist);
+    camPos.y = height;
+    const lookTarget = mid.clone();
+    lookTarget.y = 0.82;
+
+    this.battleCam.focusMid = mid.clone();
+    this.battleCam.camSide = side.clone();
+    this.battleCam.fightDir = dir.clone();
+
+    this.tweenCameraTo(camPos, lookTarget, fov, 340);
+    return true;
+  }
+
+  exitBattleCamera(immediate = false) {
+    this.clearBattleDice();
+    if (!this.battleCam.active) return;
+    this.battleCam.active = false;
+    const saved = this.battleCam.saved;
+    this.battleCam.saved = null;
+    if (immediate || !saved) {
+      this.battleCam.camTween = null;
+      this.controls.enabled = true;
+      this.resetCamera();
+      return;
+    }
+    this.tweenCameraTo(saved.pos, saved.target, saved.fov, 360, () => {
+      this.controls.enabled = true;
+      this.controls.update();
+    });
+  }
+
+  clearBattleDice() {
+    for (const d of this.battleDice) {
+      this.battleDiceGroup.remove(d.mesh);
+      if (d.halo) this.battleDiceGroup.remove(d.halo);
+      d.mesh.geometry.dispose();
+      if (Array.isArray(d.mesh.material)) d.mesh.material.forEach(m => m.dispose());
+      if (d.halo) { d.halo.geometry.dispose(); d.halo.material.dispose(); }
+    }
+    this.battleDice = [];
+  }
+
+  rollBattleDice(diceArray, isCounter = false, durMs = 820) {
+    this.clearBattleDice();
+    if (!diceArray || diceArray.length === 0) return;
+
+    const mid = this.battleCam.focusMid ? this.battleCam.focusMid.clone() : new THREE.Vector3(0, 0, 0);
+    const side = this.battleCam.camSide ? this.battleCam.camSide.clone() : new THREE.Vector3(0, 0, -1);
+    const along = this.battleCam.fightDir ? this.battleCam.fightDir.clone() : new THREE.Vector3(1, 0, 0);
+
+    const n = Math.min(diceArray.length, 8);
+    const size = n > 5 ? 0.36 : 0.44;
+    const spacing = size * 1.38;
+    const baseCenter = mid.clone().addScaledVector(side, 1.15);
+    const now = performance.now();
+
+    for (let i = 0; i < n; i++) {
+      const d = diceArray[i];
+      const offset = (i - (n - 1) / 2) * spacing;
+      const landPos = baseCenter.clone().addScaledVector(along, offset);
+      landPos.y = HEX_H / 2 + size / 2 + 0.04;
+
+      const geo = new THREE.BoxGeometry(size, size, size);
+      const mats = DIE_FACE_ORDER.map(v => new THREE.MeshStandardMaterial({
+        map: getDieFaceTexture(v, "normal"),
+        roughness: 0.32,
+        metalness: 0.05,
+      }));
+      const mesh = new THREE.Mesh(geo, mats);
+      mesh.castShadow = true;
+
+      const startPos = landPos.clone();
+      startPos.y += 2.1 + (i % 3) * 0.25;
+      startPos.addScaledVector(side, -0.5);
+      mesh.position.copy(startPos);
+
+      // Slight yaw so top face aligns nicely with camera
+      const yaw = Math.atan2(side.x, side.z) + (Math.random() - 0.5) * 0.22;
+      const targetQuat = dieQuatForTop(d.val, yaw);
+
+      // Glow halo under settled die
+      const haloColor = d.crit ? 0xfacc15 : (d.hit ? 0x22c55e : 0x64748b);
+      const haloMat = new THREE.MeshBasicMaterial({ color: haloColor, transparent: true, opacity: 0.0, side: THREE.DoubleSide });
+      const halo = new THREE.Mesh(new THREE.RingGeometry(size * 0.56, size * 0.84, 24), haloMat);
+      halo.rotation.x = -Math.PI / 2;
+      halo.position.set(landPos.x, HEX_H / 2 + 0.025, landPos.z);
+
+      this.battleDiceGroup.add(mesh, halo);
+      this.battleDice.push({
+        mesh, halo, haloMat, d, startPos, landPos, targetQuat,
+        t0: now + i * 45,
+        dur: Math.max(480, durMs - i * 30),
+        spin: new THREE.Vector3(
+          (Math.random() > 0.5 ? 1 : -1) * (10 + Math.random() * 6),
+          (Math.random() > 0.5 ? 1 : -1) * (8 + Math.random() * 5),
+          (Math.random() > 0.5 ? 1 : -1) * (9 + Math.random() * 6)
+        ),
+        settled: false,
+      });
+    }
+  }
+
+  settleOneDie(item) {
+    if (item.settled) return;
+    item.settled = true;
+    item.mesh.position.copy(item.landPos);
+    item.mesh.quaternion.copy(item.targetQuat);
+    const tint = item.d.crit ? "crit" : (item.d.hit ? "hit" : "miss");
+    const faceIdx = DIE_FACE_ORDER.indexOf(item.d.val);
+    if (faceIdx >= 0 && Array.isArray(item.mesh.material)) {
+      item.mesh.material[faceIdx].map = getDieFaceTexture(item.d.val, tint);
+      item.mesh.material[faceIdx].emissive = new THREE.Color(item.d.crit ? 0xf59e0b : (item.d.hit ? 0x16a34a : 0x000000));
+      item.mesh.material[faceIdx].emissiveIntensity = item.d.crit ? 0.35 : (item.d.hit ? 0.22 : 0);
+      item.mesh.material[faceIdx].needsUpdate = true;
+    }
+    item.haloMat.opacity = item.d.hit ? 0.92 : 0.45;
+  }
+
+  skipBattleDice() {
+    for (const item of this.battleDice) this.settleOneDie(item);
+  }
+
+  updateBattleDice(now) {
+    for (const item of this.battleDice) {
+      if (item.settled) continue;
+      const elapsed = now - item.t0;
+      if (elapsed < 0) continue;
+      const k = Math.min(1, elapsed / item.dur);
+      if (k >= 1) {
+        this.settleOneDie(item);
+        continue;
+      }
+      // Horizontal ease to landing spot
+      const hk = 1 - Math.pow(1 - k, 2.2);
+      item.mesh.position.x = item.startPos.x + (item.landPos.x - item.startPos.x) * hk;
+      item.mesh.position.z = item.startPos.z + (item.landPos.z - item.startPos.z) * hk;
+
+      // Vertical drop + 2 crisp bounces
+      let bounceH = 0;
+      if (k < 0.52) {
+        const u = k / 0.52;
+        bounceH = (1 - u * u) * 2.1;
+      } else if (k < 0.80) {
+        const u = (k - 0.52) / 0.28;
+        bounceH = Math.sin(u * Math.PI) * 0.62;
+      } else {
+        const u = (k - 0.80) / 0.20;
+        bounceH = Math.sin(u * Math.PI) * 0.16;
+      }
+      item.mesh.position.y = item.landPos.y + bounceH;
+
+      // Tumble freely, then slerp cleanly onto the exact rolled face in the final 28%
+      const tumbleQ = new THREE.Quaternion().setFromEuler(
+        new THREE.Euler(item.spin.x * k, item.spin.y * k, item.spin.z * k)
+      );
+      if (k < 0.72) {
+        item.mesh.quaternion.copy(tumbleQ);
+      } else {
+        const sk = (k - 0.72) / 0.28;
+        item.mesh.quaternion.copy(tumbleQ).slerp(item.targetQuat, sk * sk * (3 - 2 * sk));
+      }
+    }
+  }
+
   animate() {
     requestAnimationFrame(() => this.animate());
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -1031,9 +1398,38 @@ export class HexScene3D {
       }
     }
 
+    for (const ref of this.leylineRefs) {
+      ref.crystalOrbit.rotation.y = t * (ref.lastOwner !== null ? 1.5 : 0.75);
+      for (const cr of ref.crystals) {
+        cr.mesh.position.y = 0.42 + Math.sin(t * 2.6 + cr.phase) * 0.07;
+        cr.mesh.rotation.y = t * 1.8 + cr.phase;
+      }
+      if (ref.lastOwner !== null) {
+        const p = (t * 0.85) % 1;
+        const sc = 0.9 + p * 0.55;
+        ref.pulseRing.scale.set(sc, sc, 1);
+        ref.pulseRing.position.y = 0.03 + p * 0.55;
+        ref.pulseMat.opacity = (1 - p) * 0.75;
+      } else {
+        ref.pulseMat.opacity = 0;
+      }
+    }
+
+    const nowMs = performance.now();
+    if (this.battleCam.camTween) {
+      const ct = this.battleCam.camTween;
+      const k = Math.min(1, (nowMs - ct.t0) / ct.dur);
+      ct.update(k);
+      if (k >= 1) {
+        this.battleCam.camTween = null;
+        if (ct.done) ct.done();
+      }
+    }
+    if (this.battleDice.length > 0) this.updateBattleDice(nowMs);
+
     this.updateFxTweens();
 
-    this.controls.update();
+    if (!this.battleCam.active && !this.battleCam.camTween) this.controls.update();
     this.renderer.render(this.scene, this.camera);
   }
 }

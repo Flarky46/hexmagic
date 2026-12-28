@@ -69,7 +69,7 @@ export class HexMagicEngine {
 
     this.players = [
       { id: 0, name: mode === "ai" ? "You" : "Player 1", hp: 20, tower: P1_TOWER, deck: shuffle(deck1), hand: [], graveyard: [], lands: 0, mana: 0, landPlayedThisTurn: false, anthems: 0, manaRocks: 0 },
-      { id: 1, name: mode === "ai" ? "Gameboy" : "Player 2", hp: 20, tower: P2_TOWER, deck: shuffle(deck2), hand: [], graveyard: [], lands: 0, mana: 0, landPlayedThisTurn: false, anthems: 0, manaRocks: 0 },
+      { id: 1, name: mode === "ai" ? "Vex" : "Player 2", hp: 20, tower: P2_TOWER, deck: shuffle(deck2), hand: [], graveyard: [], lands: 0, mana: 0, landPlayedThisTurn: false, anthems: 0, manaRocks: 0 },
     ];
     for (const p of this.players) {
       for (let i = 0; i < 7; i++) if (p.deck.length) p.hand.push(p.deck.pop());
@@ -717,7 +717,7 @@ export class HexMagicEngine {
     return { ok: true, rolls: this.resolveCombat() };
   }
 
-  // Gameboy's blocking choices: protect the Tower, and take good trades.
+  // Vex's blocking choices: protect the Tower, and take good trades.
   aiAssignBlocks() {
     const defender = this.defenderIdx();
     const used = new Set();
@@ -825,10 +825,14 @@ export class HexMagicEngine {
     let counterRoll = null;
     let targetName = "";
     let fxInfo = null;
-
+    const attPow = this.getUnitPower(att);
+    const attTough = this.getUnitToughness(att);
+    const attHpBefore = Math.max(0, attTough - att.damage);
+    let defPow = 0, defMaxHp = 20, defHpBefore = Math.max(0, opp.hp), defHpAfter = Math.max(0, opp.hp);
     if (target.kind === "tower") {
       targetName = (opp.name === "You" ? "Your Tower" : `${opp.name}'s Tower`);
       opp.hp -= attRoll.dmg;
+      defHpAfter = Math.max(0, opp.hp);
       if (att.keywords.includes("lifelink")) me.hp = Math.min(20, me.hp + attRoll.dmg);
       this.lastVfx.push({ type: "burst", hex: opp.tower, color: 0xef4444 });
       fxInfo = { targetKind: "tower", targetOwner: opp.id, targetHex: { c: opp.tower.c, r: opp.tower.r }, targetUnitId: null, dmg: attRoll.dmg, hpAfter: opp.hp, defDied: false, counterDmg: null, attDied: false };
@@ -844,7 +848,11 @@ export class HexMagicEngine {
       if (att.keywords.includes("lifelink")) me.hp = Math.min(20, me.hp + attRoll.dmg);
 
       const defTough = this.getUnitToughness(def);
+      defPow = this.getUnitPower(def);
+      defMaxHp = defTough;
+      defHpBefore = Math.max(0, defTough - def.damage);
       const defDead = attRoll.lethal || (def.damage + attRoll.dmg >= defTough);
+      defHpAfter = defDead ? 0 : Math.max(0, defTough - (def.damage + attRoll.dmg));
       const excess = Math.max(0, (def.damage + attRoll.dmg) - defTough);
 
       // Melee counter-strike
@@ -886,10 +894,21 @@ export class HexMagicEngine {
       }
     }
 
+    const attHpAfter = (counterRoll && (counterRoll.lethal || att.damage >= attTough)) ? 0 : Math.max(0, attTough - att.damage);
     this.lastDiceRoll = {
       attackerName: att.card.name,
       attackerOwner: att.owner,
+      attackerPower: attPow,
+      attackerMaxHp: attTough,
+      attackerHpBefore: attHpBefore,
+      attackerHpAfter: attHpAfter,
       targetName,
+      targetKind: target.kind,
+      targetOwner: opp.id,
+      targetPower: defPow,
+      targetMaxHp: defMaxHp,
+      targetHpBefore: defHpBefore,
+      targetHpAfter: defHpAfter,
       charged,
       isRanged,
       attRoll,

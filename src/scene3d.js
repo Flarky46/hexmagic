@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { COLS, ROWS, P1_TOWER, P2_TOWER, LEYLINES, hexDist, inBoard } from "./engine.js";
 import { buildFigure } from "./models.js";
+import { makeTerrainTexture, buildDarkScenery, buildFortress, createAmbientEffects, wearTexture } from "./atmosphere.js";
 import { gameAudio } from "./audio.js";
 
 const HEX_RADIUS = 1.0;
@@ -53,32 +54,12 @@ function shadeHex(hex, f) {
   return (r << 16) | (g << 8) | b;
 }
 
+const _terrainTextures = new Map();
 function makeGrassTexture(seed = 1) {
-  const canvas = document.createElement("canvas");
-  canvas.width = 128;
-  canvas.height = 128;
-  const ctx = canvas.getContext("2d");
-  let n = seed * 9973 + 17;
-  const rnd = () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
-  ctx.fillStyle = "#527f50";
-  ctx.fillRect(0, 0, 128, 128);
-  for (let i = 0; i < 900; i++) {
-    const x = rnd() * 128, y = rnd() * 128;
-    const g = 120 + Math.floor(rnd() * 80);
-    ctx.fillStyle = `rgba(${35 + Math.floor(rnd() * 28)}, ${Math.floor(g * 0.73)}, ${45 + Math.floor(rnd() * 25)}, ${0.25 + rnd() * 0.45})`;
-    ctx.fillRect(x, y, 1 + rnd() * 2, 2 + rnd() * 4);
-  }
-  for (let i = 0; i < 18; i++) {
-    ctx.fillStyle = rnd() > 0.5 ? "rgba(190, 164, 100, 0.5)" : "rgba(160, 174, 180, 0.45)";
-    ctx.beginPath();
-    ctx.arc(rnd() * 128, rnd() * 128, 1.1, 0, Math.PI * 2);
-    ctx.fill();
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.needsUpdate = true;
-  return tex;
+  // Reuse a small set of terrain textures across the board.
+  const key = seed % 8;
+  if (!_terrainTextures.has(key)) _terrainTextures.set(key, makeTerrainTexture(key + 1));
+  return _terrainTextures.get(key);
 }
 
 function makeSkyTexture() {
@@ -87,10 +68,10 @@ function makeSkyTexture() {
   canvas.height = 256;
   const ctx = canvas.getContext("2d");
   const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, "#10172e");
-  g.addColorStop(0.45, "#1d2547");
-  g.addColorStop(0.72, "#3b3555");
-  g.addColorStop(1, "#293347");
+  g.addColorStop(0, "#151a20");
+  g.addColorStop(0.45, "#252a30");
+  g.addColorStop(0.72, "#403d39");
+  g.addColorStop(1, "#302f2c");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 16, 256);
   const tex = new THREE.CanvasTexture(canvas);
@@ -261,7 +242,7 @@ export class HexScene3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = makeSkyTexture();
-    this.scene.fog = new THREE.Fog(0x293047, 29, 60);
+    this.scene.fog = new THREE.Fog(0x302f2e, 29, 60);
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 600;
@@ -284,10 +265,10 @@ export class HexScene3D {
     this.resetCamera();
 
     // Lighting
-    const hemi = new THREE.HemisphereLight(0xb8c6fa, 0x70647a, 1.85);
+    const hemi = new THREE.HemisphereLight(0xc9ced2, 0x756955, 1.9);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xc9d5ff, 1.75);
+    const key = new THREE.DirectionalLight(0xffe5c4, 1.65);
     key.position.set(8, 18, 10);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -302,13 +283,13 @@ export class HexScene3D {
     this.battleFill = new THREE.DirectionalLight(0xffdcb0, 0);
     this.scene.add(this.battleFill, this.battleFill.target);
 
-    const rim = new THREE.DirectionalLight(0x9b83d6, 0.85);
+    const rim = new THREE.DirectionalLight(0x8fabc0, 0.85);
     rim.position.set(-10, 10, -8);
     this.scene.add(rim);
 
     // Tabletop grass plains surface
     const tableGeo = new THREE.PlaneGeometry(46, 36);
-    const tableMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(7), color: 0x8c9bb0, roughness: 0.95, metalness: 0.0 });
+    const tableMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(7), color: 0x77776b, roughness: 0.95, metalness: 0.0 });
     const table = new THREE.Mesh(tableGeo, tableMat);
     table.rotation.x = -Math.PI / 2;
     table.position.y = -0.18;
@@ -440,7 +421,7 @@ export class HexScene3D {
     const edgeGeo = new THREE.BufferGeometry();
     edgeGeo.setAttribute("position", new THREE.Float32BufferAttribute(edgeVerts, 3));
     const edgeMat = new THREE.MeshBasicMaterial({
-      color: 0xb8c6ce, transparent: true, opacity: 0.52,
+      color: 0xc2b79d, transparent: true, opacity: 0.60,
       side: THREE.DoubleSide, depthWrite: false,
     });
 
@@ -452,11 +433,11 @@ export class HexScene3D {
         const d1 = hexDist({ c, r }, P1_TOWER);
         const d2 = hexDist({ c, r }, P2_TOWER);
 
-        let baseColor = 0xb5d6a8;
-        if (d1 <= 2) baseColor = 0xa5cbb2;
-        else if (d2 <= 2) baseColor = 0xc4d5a2;
-        if ((c + r) % 2 === 0) baseColor = shadeHex(baseColor, 0.91);
-        if (isLey) baseColor = 0x8fd6bd;
+        let baseColor = 0xf0eddb;
+        if (d1 <= 2) baseColor = 0xe7ede2;
+        else if (d2 <= 2) baseColor = 0xf5e9d5;
+        if ((c + r) % 2 === 0) baseColor = shadeHex(baseColor, 0.92);
+        if (isLey) baseColor = 0xb5d8c7;
 
         const topMat = new THREE.MeshStandardMaterial({
           map: makeGrassTexture(c * 13 + r * 7 + 3),
@@ -466,7 +447,7 @@ export class HexScene3D {
           emissive: new THREE.Color(0x000000),
           emissiveIntensity: 0.45,
         });
-        const sideMat = new THREE.MeshStandardMaterial({ color: 0x49382c, roughness: 0.95, metalness: 0.0 });
+        const sideMat = new THREE.MeshStandardMaterial({ color: 0x504638, roughness: 0.95, metalness: 0.0 });
         const mat = [sideMat, topMat, sideMat];
         const mesh = new THREE.Mesh(hexGeo, mat);
         mesh.position.set(pos.x, 0, pos.z);
@@ -484,13 +465,13 @@ export class HexScene3D {
           leyGrp.position.set(pos.x, HEX_H / 2, pos.z);
 
           // Glowing rune rim
-          const rMat = new THREE.MeshBasicMaterial({ color: 0x2dd4bf, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
+          const rMat = new THREE.MeshBasicMaterial({ color: 0x6fcfc0, side: THREE.DoubleSide, transparent: true, opacity: 0.9 });
           const ring = new THREE.Mesh(ringGeo, rMat);
           ring.position.y = 0.018;
           leyGrp.add(ring);
 
           // Shimmering mana-well pool disc
-          const poolMat = new THREE.MeshBasicMaterial({ color: 0x14b8a6, transparent: true, opacity: 0.34, side: THREE.DoubleSide });
+          const poolMat = new THREE.MeshBasicMaterial({ color: 0x429e91, transparent: true, opacity: 0.34, side: THREE.DoubleSide });
           const pool = new THREE.Mesh(new THREE.CircleGeometry(HEX_RADIUS * 0.72, 6), poolMat);
           pool.rotation.x = -Math.PI / 2;
           pool.rotation.z = Math.PI / 6;
@@ -511,7 +492,7 @@ export class HexScene3D {
           for (let k = 0; k < 3; k++) {
             const ang = (k * Math.PI * 2) / 3 + 0.4;
             const cMat = new THREE.MeshStandardMaterial({
-              color: 0x5eead4, emissive: 0x14b8a6, emissiveIntensity: 0.85, roughness: 0.15, metalness: 0.2,
+              color: 0x75c9b9, emissive: 0x287f72, emissiveIntensity: 0.55, roughness: 0.55, metalness: 0.2,
             });
             const cry = new THREE.Mesh(cryGeo, cMat);
             cry.scale.set(0.85, 1.5, 0.85);
@@ -526,8 +507,8 @@ export class HexScene3D {
           label.position.set(0, 0.56, -0.78);
           leyGrp.add(label);
 
-          addNightGlow(leyGrp, 0xffb65c, 3.0, 0.04, 0.48);
-          addNightGlow(leyGrp, 0x4de8d0, 1.8, 0.045, 0.35);
+          addNightGlow(leyGrp, 0xffb65c, 3.0, 0.04, 0.25);
+          addNightGlow(leyGrp, 0x4de8d0, 1.8, 0.045, 0.22);
           const wellLight = new THREE.PointLight(0xffbd78, 3.2, 4.2, 1.2);
           wellLight.position.set(0, 1.1, 0);
           leyGrp.add(wellLight);
@@ -550,70 +531,8 @@ export class HexScene3D {
   }
 
   buildScenery() {
-    const group = new THREE.Group();
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x514035, roughness: 0.9 });
-    const leafMats = [
-      new THREE.MeshStandardMaterial({ color: 0x244f3b, roughness: 0.85 }),
-      new THREE.MeshStandardMaterial({ color: 0x2e5c43, roughness: 0.85 }),
-      new THREE.MeshStandardMaterial({ color: 0x1e4438, roughness: 0.85 }),
-    ];
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x696b79, roughness: 0.95 });
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x2c543e, roughness: 0.9 });
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x354c46, roughness: 1 });
-
-    const tree = (x, z, scale, leaf) => {
-      const t = new THREE.Group();
-      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.18, 0.7, 6), trunkMat);
-      trunk.position.y = 0.35;
-      trunk.castShadow = true;
-      t.add(trunk);
-      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.62, 1.35, 7), leafMats[leaf % 3]);
-      crown.position.y = 1.25;
-      crown.castShadow = true;
-      t.add(crown);
-      const crown2 = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.95, 7), leafMats[(leaf + 1) % 3]);
-      crown2.position.y = 1.85;
-      crown2.castShadow = true;
-      t.add(crown2);
-      t.position.set(x, -0.05, z);
-      t.scale.setScalar(scale);
-      group.add(t);
-    };
-    const rock = (x, z, s) => {
-      const m = new THREE.Mesh(new THREE.DodecahedronGeometry(0.38 * s, 0), rockMat);
-      m.position.set(x, 0.12 * s, z);
-      m.rotation.set(0.4, s, 0.2);
-      m.castShadow = true;
-      group.add(m);
-    };
-    const bush = (x, z, s) => {
-      const m = new THREE.Mesh(new THREE.SphereGeometry(0.38 * s, 7, 6), bushMat);
-      m.position.set(x, 0.22 * s, z);
-      m.scale.y = 0.7;
-      m.castShadow = true;
-      group.add(m);
-    };
-
-    // Ring of trees, rocks and bushes outside the playable hexes
-    const spots = [
-      [-7.4, -5.6, 1.15, 0], [-8.2, -2.4, 0.95, 1], [-7.8, 1.2, 1.25, 2], [-8.4, 4.4, 1.0, 0],
-      [-6.6, 6.6, 1.1, 1], [-3.2, 7.4, 0.9, 2], [0.4, 7.8, 1.2, 0], [3.6, 7.3, 1.0, 1],
-      [6.8, 6.4, 1.15, 2], [8.2, 3.6, 0.95, 0], [7.6, 0.2, 1.2, 1], [8.4, -3.2, 1.05, 2],
-      [7.2, -6.0, 1.1, 0], [3.8, -7.2, 0.95, 1], [0.2, -7.6, 1.2, 2], [-3.4, -7.0, 1.0, 0],
-    ];
-    spots.forEach(([x, z, sc, leaf]) => tree(x, z, sc, leaf));
-    [[-6.4, -4.2], [6.5, 4.8], [-6.8, 3.4], [6.2, -4.6], [-5.2, 6.2], [5.4, -6.4]].forEach(([x, z], i) => rock(x, z, 0.8 + (i % 3) * 0.25));
-    [[-6.0, 0.4], [6.1, -1.2], [-4.6, -6.2], [4.8, 6.4], [-7.2, -0.6], [7.0, 1.8]].forEach(([x, z], i) => bush(x, z, 0.85 + (i % 2) * 0.3));
-
-    // Distant hills
-    [[-16, -8, 5.5], [15, 6, 6.2], [-14, 10, 4.8], [13, -12, 5.2], [0, 16, 7]].forEach(([x, z, r]) => {
-      const hill = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 8), hillMat);
-      hill.position.set(x, -r * 0.62, z);
-      hill.scale.y = 0.45;
-      group.add(hill);
-    });
-
-    this.scene.add(group);
+    this.scene.add(buildDarkScenery());
+    this.updateAmbientEffects = createAmbientEffects(this.scene);
   }
 
   buildTowers() {
@@ -622,35 +541,13 @@ export class HexScene3D {
       const grp = new THREE.Group();
       grp.position.set(pos.x, HEX_H / 2, pos.z);
 
-      const teamColor = idx === 0 ? 0x3b82f6 : 0xef4444;
-      const glowColor = idx === 0 ? 0x60a5fa : 0xf87171;
-      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x596079, roughness: 0.65, metalness: 0.25 });
-      const trimMat = new THREE.MeshStandardMaterial({ color: teamColor, emissive: teamColor, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.4 });
-      const crystalMat = new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 0.9, roughness: 0.2 });
-
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.68, 0.8, 0.55, 6), stoneMat);
-      base.position.y = 0.275;
-      base.castShadow = true;
-      grp.add(base);
-
-      const mid = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.56, 1.05, 6), stoneMat);
-      mid.position.y = 1.05;
-      mid.castShadow = true;
-      grp.add(mid);
-
-      const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.56, 0.56, 0.16, 6), trimMat);
-      collar.position.y = 1.58;
-      grp.add(collar);
-
-      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(0.34, 0), crystalMat);
-      crystal.position.y = 2.18;
-      grp.add(crystal);
+      const crystal = buildFortress(grp, idx);
 
       const manaGroup = new THREE.Group();
       grp.add(manaGroup);
 
       // Warm Citadel braziers; team-colored crystals remain distinct.
-      addNightGlow(grp, 0xffa94d, 3.8, 0.035, 0.62);
+      addNightGlow(grp, 0xffa94d, 3.8, 0.035, 0.32);
       const towerLight = new THREE.PointLight(0xffb366, 5.5, 5.5, 1.2);
       towerLight.position.set(0, 1.65, 0);
       grp.add(towerLight);
@@ -674,7 +571,7 @@ export class HexScene3D {
       }
 
       const label = idx === 0 ? "YOU · 20 HP" : "VEX · 20 HP";
-      const hpSprite = makeTextSprite(label, idx === 0 ? "#1e3a8a" : "#7f1d1d", idx === 0 ? "#60a5fa" : "#f87171", "#ffffff", 1.28);
+      const hpSprite = makeTextSprite(label, idx === 0 ? "#294d78" : "#873b34", idx === 0 ? "#60a5fa" : "#f87171", "#ffffff", 1.28);
       hpSprite.position.y = 3.05;
       grp.add(hpSprite);
 
@@ -694,7 +591,7 @@ export class HexScene3D {
         ref.grp.remove(ref.hpSprite);
         ref.hpSprite.material.map.dispose();
         ref.hpSprite.material.dispose();
-        ref.hpSprite = makeTextSprite(`${shortName} · ${Math.max(0, p.hp)} HP`, idx === 0 ? "#1e3a8a" : "#7f1d1d", idx === 0 ? "#60a5fa" : "#f87171", "#ffffff", 1.28);
+        ref.hpSprite = makeTextSprite(`${shortName} · ${Math.max(0, p.hp)} HP`, idx === 0 ? "#294d78" : "#873b34", idx === 0 ? "#60a5fa" : "#f87171", "#ffffff", 1.28);
         ref.hpSprite.position.y = 3.05;
         ref.grp.add(ref.hpSprite);
       }
@@ -702,8 +599,8 @@ export class HexScene3D {
         ref.lastLands = p.lands;
         while (ref.manaGroup.children.length) ref.manaGroup.remove(ref.manaGroup.children[0]);
         const count = Math.min(p.lands, 10);
-        const col = idx === 0 ? 0x38bdf8 : 0xfb923c;
-        const cMat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.6 });
+        const col = idx === 0 ? 0x669cc5 : 0xc28d61;
+        const cMat = new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 0.3 });
         for (let i = 0; i < count; i++) {
           const ang = (i / Math.max(count, 6)) * Math.PI * 2;
           const shard = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.36, 5), cMat);
@@ -716,15 +613,15 @@ export class HexScene3D {
 
   buildUnitModel(unit, effPower, effTough, canActNow = false) {
     const grp = new THREE.Group();
-    const teamColor = unit.owner === 0 ? 0x2563eb : 0xdc2626;
-    const glowColor = unit.owner === 0 ? 0x60a5fa : 0xf87171;
+    const teamColor = unit.owner === 0 ? 0x356aa6 : 0xad4339;
+    const glowColor = unit.owner === 0 ? 0x78a9d8 : 0xe38678;
     const accentColor = unit.owner === 0 ? 0xbfdbfe : 0xfecaca;
     const bodyMat = new THREE.MeshStandardMaterial({
       color: teamColor,
       emissive: teamColor,
-      emissiveIntensity: unit.sick ? 0.05 : 0.22,
-      roughness: 0.4,
-      metalness: 0.25,
+      emissiveIntensity: unit.sick ? 0.03 : 0.12,
+      roughness: 0.78,
+      metalness: 0.3,
     });
     const metalMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.28, metalness: 0.72 });
     const darkMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.65 });
@@ -738,7 +635,7 @@ export class HexScene3D {
 
     const teamRing = new THREE.Mesh(
       new THREE.RingGeometry(0.52, 0.64, 24),
-      new THREE.MeshBasicMaterial({ color: canActNow ? 0x4ade80 : glowColor, side: THREE.DoubleSide, transparent: true, opacity: canActNow ? 0.95 : 0.75 })
+      new THREE.MeshBasicMaterial({ color: canActNow ? 0x9bcb83 : glowColor, side: THREE.DoubleSide, transparent: true, opacity: canActNow ? 0.95 : 0.75 })
     );
     teamRing.rotation.x = -Math.PI / 2;
     teamRing.position.y = 0.02;
@@ -803,8 +700,8 @@ export class HexScene3D {
       const tag = unit.card.type === "planeswalker"
         ? `PW ${remT}${iconStr}`
         : `${effPower}/${remT}${iconStr}`;
-      const bg = unit.sick ? "#334155" : (unit.owner === 0 ? "#1d4ed8" : "#b91c1c");
-      const border = unit.movedDist >= 2 ? "#facc15" : (canActNow ? "#4ade80" : (unit.owner === 0 ? "#93c5fd" : "#fca5a5"));
+      const bg = unit.sick ? "#40413c" : (unit.owner === 0 ? "#28558c" : "#923d35");
+      const border = unit.movedDist >= 2 ? "#e4c477" : (canActNow ? "#a6d391" : (unit.owner === 0 ? "#9fc1e0" : "#e5aa9d"));
       const sp = makeTextSprite(tag, bg, border, "#ffffff", 0.72);
       sp.position.set(0, 0.36, -0.32);
       grp.add(sp);
@@ -839,7 +736,7 @@ export class HexScene3D {
       if (ref.label.material.map) ref.label.material.map.dispose();
       ref.label.material.dispose();
       const txt = owner === 0 ? "💎 +1 SPARK · YOU" : (owner === 1 ? "💎 +1 SPARK · VEX" : "💎 +1 SPARK");
-      const bg = owner === 0 ? "#0c4a6e" : (owner === 1 ? "#7f1d1d" : "#042f2e");
+      const bg = owner === 0 ? "#0c4a6e" : (owner === 1 ? "#873b34" : "#042f2e");
       const bd = owner === 0 ? "#38bdf8" : (owner === 1 ? "#f87171" : "#2dd4bf");
       ref.label = makeTextSprite(txt, bg, bd, "#f0fdfa", 0.84);
       ref.label.position.set(0, 0.56, -0.78);
@@ -852,20 +749,20 @@ export class HexScene3D {
     this.updateLeylines(engine);
 
     const hlColors = {
-      deploy: 0x22c55e,
-      move: 0x38bdf8,
-      attack: 0xef4444,
-      spell: 0xf59e0b,
-      selected: 0xfacc15,
-      declared: 0xfb923c,
-      target: 0xef4444,
-      attacker: 0xef4444,
-      blocker: 0x4ade80,
-      blockable: 0xf472b6,
-      blocking: 0x38bdf8,
-      opp: 0xfde047, // Vex's latest action (presentation only)
-      oppfrom: 0xfbbf24,
-      opptarget: 0xfb7185,
+      deploy: 0x6fbd78,
+      move: 0x55b5cf,
+      attack: 0xe06451,
+      spell: 0xe5ac55,
+      selected: 0xf0d27c,
+      declared: 0xe99b60,
+      target: 0xe06451,
+      attacker: 0xe06451,
+      blocker: 0x79c889,
+      blockable: 0xd995b4,
+      blocking: 0x55b5cf,
+      opp: 0xf0d27c, // Vex's latest action (presentation only)
+      oppfrom: 0xe5b966,
+      opptarget: 0xe68188,
     };
     for (const [key, mesh] of this.hexMeshes.entries()) {
       const mode = highlights[key];
@@ -1741,12 +1638,7 @@ export class HexScene3D {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     const t = this.clock.elapsedTime;
 
-    for (const ref of this.towerRefs) {
-      if (ref) {
-        ref.crystal.rotation.y = t * 1.1;
-        ref.crystal.position.y = 2.18 + Math.sin(t * 2.2) * 0.08;
-      }
-    }
+    if (this.updateAmbientEffects) this.updateAmbientEffects(t);
 
     for (const a of this.animatedUnits) {
       if (a.type === "flyer") {

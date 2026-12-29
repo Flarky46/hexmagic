@@ -1,6 +1,7 @@
 // HexMagic stylized low-poly creature figures (presentation only).
 // Picks a figure from the card name, creature type line (imported cards) or archetype.
 import * as THREE from "three";
+import { wearTexture } from "./atmosphere.js";
 
 // Shared geometries (created once, reused by every figure) to keep phone memory and GC low.
 const G = {};
@@ -17,12 +18,21 @@ const octa = (r) => geo("o" + r, () => new THREE.OctahedronGeometry(r, 0));
 const dodeca = (r) => geo("d" + r, () => new THREE.DodecahedronGeometry(r, 0));
 
 function mat(color, o = {}) {
+  const muted = new THREE.Color(color ?? 0x777777);
+  const hsl = {};
+  muted.getHSL(hsl);
+  muted.setHSL(hsl.h, hsl.s * 0.62, hsl.l * 0.88 + 0.025);
+  const em = new THREE.Color(o.emissive ?? 0x000000);
+  const eh = {};
+  em.getHSL(eh);
+  em.setHSL(eh.h, eh.s * 0.6, eh.l);
   return new THREE.MeshStandardMaterial({
-    color,
-    roughness: o.rough ?? 0.6,
+    color: muted,
+    map: wearTexture("cloth"),
+    roughness: Math.max(0.76, o.rough ?? 0.82),
     metalness: o.metal ?? 0.05,
-    emissive: o.emissive ?? 0x000000,
-    emissiveIntensity: o.ei ?? 1,
+    emissive: em,
+    emissiveIntensity: (o.ei ?? 1) * 0.45,
     transparent: !!o.opacity && o.opacity < 1,
     opacity: o.opacity ?? 1,
     side: o.side ?? THREE.FrontSide,
@@ -86,6 +96,15 @@ function humanoid(g, o) {
     arm.rotation.z = side * (o.armOut ?? 0.18);
     g.add(arm);
     arms[side < 0 ? "L" : "R"] = arm;
+  }
+  if (!o.bareArms) {
+    const armor = mat(0x777365, { metal: 0.6, rough: 0.8 });
+    const leather = mat(0x403329, { rough: 0.95 });
+    for (const side of [-1, 1]) {
+      const plate = add(g, sph(0.09 * s, 6), armor, side * 0.18 * s, shoulderY - 0.015 * s, 0, [0, 0, side * -0.25]);
+      plate.scale.set(1.25, 0.65, 1.15);
+    }
+    add(g, box(0.33 * s, 0.045 * s, 0.34 * s), leather, 0, 0.2 * s, 0);
   }
   return { s, shoulderY, headY, headR, head, arms, skinM, bodyM };
 }

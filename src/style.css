@@ -1620,3 +1620,105 @@ body.battle-open::after {
     clip-path: inset(0);
   }
 }
+
+/* ===== Persistent Spark sources ===== */
+#hand-handle { gap: 8px; min-height: 32px; }
+#hand-title {
+  display: flex; align-items: center; gap: 10px;
+  flex: 1; min-width: 0;
+}
+.spark-summary { display: flex; align-items: baseline; gap: 9px; flex: none; white-space: nowrap; }
+.spark-hand { color: #d7ccb8; font-size: 11px; font-weight: 600; }
+.spark-count { color: #fff0bf; font-size: 13px; font-weight: 800; }
+.spark-pips {
+  display: flex; align-items: center; justify-content: flex-end;
+  flex: 1; min-width: 0; gap: 5px; padding: 2px 3px;
+}
+.spark-pip {
+  --spark-color: #d6b675;
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 1 23px;
+  width: 23px; height: 27px; min-width: 0;
+  border: 1.5px solid var(--spark-color);
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--spark-color) 28%, #211e2b);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--spark-color) 65%, transparent);
+  color: #fff5da; font-size: 15px; line-height: 1;
+  overflow: hidden;
+  transition: transform .22s ease, filter .22s ease, box-shadow .22s ease, opacity .22s ease;
+}
+.spark-pip img { width: 100%; height: 100%; object-fit: cover; display: block; filter: brightness(1.25); pointer-events: none; }
+.spark-well, .spark-weaver, .spark-pillar, .spark-extra {
+  border-radius: 50%;
+  flex: 0 1 24px; width: 24px; height: 24px;
+  font-weight: 900;
+}
+.spark-well { --spark-color: #64e0d0; border-left-width: 1.5px; }
+.spark-weaver { --spark-color: #b7d987; }
+.spark-pillar { --spark-color: #c7b5ee; }
+.spark-extra { --spark-color: #e6d9ba; }
+.spark-pip.spark-well:not(.spark-bonus) { margin-left: 0; }
+.spark-pips .spark-conduit + .spark-well,
+.spark-pips .spark-conduit + .spark-weaver,
+.spark-pips .spark-conduit + .spark-pillar,
+.spark-pips .spark-conduit + .spark-extra {
+  margin-left: 5px;
+}
+.spark-pip.is-used {
+  transform: rotate(90deg) scale(.88);
+  filter: grayscale(.8) brightness(.48);
+  box-shadow: none;
+  opacity: .82;
+}
+.spark-pips.many { gap: 2px; }
+.spark-pips.very-many .spark-pip + .spark-pip { margin-left: -3px; }
+#btn-toggle-hand { flex: none; }
+
+#p2-pill #vex-spark-pips {
+  display: flex; justify-content: flex-end; gap: 2px;
+  padding: 4px 2px 0; max-width: 180px;
+}
+#p2-pill #vex-spark-pips.hidden { display: none; }
+#p2-pill #vex-spark-pips .spark-pip {
+  flex: 0 0 8px; width: 8px; height: 12px;
+  font-size: 0; border-width: 1px; border-radius: 2px;
+  box-shadow: none;
+}
+#p2-pill #vex-spark-pips .spark-pip:not(.spark-conduit) {
+  flex-basis: 9px; width: 9px; height: 9px;
+  border-radius: 50%; background: #398f87;
+}
+#p2-pill #vex-spark-pips .spark-weaver { background: #78965b; }
+
+@media (max-width: 680px) {
+  #hand-handle { padding: 2px 8px 2px; min-height: 32px; gap: 6px; }
+  #hand-title { gap: 4px; }
+  .spark-summary { display: flex; flex-direction: column; gap: 0; flex: 0 0 65px; }
+  .spark-hand { font-size: 10px; line-height: 12px; }
+  .spark-count { font-size: 12px; line-height: 15px; }
+  .spark-pips { gap: 3px; padding: 1px 2px; }
+  .spark-pip { flex-basis: 19px; width: 19px; height: 24px; }
+  .spark-well, .spark-weaver, .spark-pillar, .spark-extra { flex-basis: 20px; width: 20px; height: 20px; font-size: 13px; }
+  .spark-pips .spark-conduit + :not(.spark-conduit) { margin-left: 4px; }
+  #p2-pill #vex-spark-pips { display: none; }
+}
+@media (max-width: 350px) {
+  .spark-summary { flex-basis: 58px; }
+  .spark-count { font-size: 11px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spark-pip { transition: none; }
+}
+
+.spark-pip svg { width: 78%; height: 78%; pointer-events: none; }
+.spark-pip.is-used { filter: grayscale(.75) brightness(.68); border-color: #827968; opacity: .95; }
+@media (min-width: 681px) {
+  #hand-title .spark-pips { justify-content: flex-start; }
+}
+@media (max-width: 680px) {
+  #toolbar, #inspector { bottom: 144px; }
+  body.insp-open #toolbar { bottom: 240px; }
+  body.dice-open #toolbar { bottom: 266px; }
+  #log-drawer { bottom: 146px; }
+}

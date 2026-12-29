@@ -1,6 +1,7 @@
 // HexMagic UI & Game Loop Controller (Play vs Vex)
 import { PRESET_DECKS, DEFAULT_P1_DECK, DEFAULT_P2_DECK, FACTIONS, buildDeckFromList, getCachedImage, getCardTypeLabel, formatKeywords, generateSvgCardArt, BUILTIN_CARDS, registerCardArt } from "./cards.js";
 import { CARD_ART } from "./cardArt.js";
+import { sparkSources } from "./sparkView.js";
 import { HexMagicEngine, LEYLINES } from "./engine.js";
 import { HexScene3D, hexToWorld } from "./scene3d.js";
 import { gameAudio } from "./audio.js";
@@ -393,9 +394,9 @@ function render() {
   const p2 = engine.players[1];
 
   $("p1-hp").textContent = Math.max(0, p1.hp);
-  $("p1-mana").textContent = `${p1.mana}/${p1.lands + p1.manaRocks}`;
+  $("p1-mana").textContent = p1.mana + "/" + sparkSources(p1).length;
   $("p2-hp").textContent = Math.max(0, p2.hp);
-  $("p2-mana").textContent = `${p2.mana}/${p2.lands + p2.manaRocks}`;
+  $("p2-mana").textContent = p2.mana + "/" + sparkSources(p2).length;
 
   $("p1-pill").classList.toggle("active-turn", engine.activePlayer === 0);
   $("p2-pill").classList.toggle("active-turn", engine.activePlayer === 1);
@@ -500,7 +501,7 @@ function renderHand() {
   const viewer = getViewingPlayer();
   const p = engine.players[viewer];
   const n = p.hand.length;
-  $("hand-title").innerHTML = `<span class="hand-badge">${n}</span> ${viewer === 0 && engine.mode === "ai" ? "Hand" : p.name + "'s Hand"} · <strong>Spark: ${p.mana}</strong>`;
+  renderSparkBar(viewer, p, n);
 
   const wrap = $("hand-cards");
   wrap.innerHTML = "";
@@ -548,6 +549,78 @@ function renderHand() {
     tile.addEventListener("click", () => onHandCardClick(idx));
     wrap.appendChild(tile);
   });
+}
+
+function paintSparkPips(container, player) {
+  const sources = sparkSources(player);
+  const used = Math.max(0, sources.length - (player.mana || 0));
+  // Undo, turns and casting all derive spent pips from the current available Spark.
+  const fallback = Object.values(FACTIONS).find(f => {
+    const c = [...(player.deck || []), ...(player.hand || [])].find(x => x && x.faction);
+    return c && c.faction === f.id;
+  });
+  sources.forEach((source, i) => {
+    let el = container.children[i];
+    const card = source.kind === "conduit" || source.kind === "pillar" ? BUILTIN_CARDS[source.name] : null;
+    const faction = card ? FACTIONS[card.faction] : (source.kind === "conduit" ? fallback : null);
+    const name = source.name || (source.kind === "conduit" ? "Conduit" : "Spark Pillar");
+    const key = source.kind + "|" + name + "|" + (faction?.id || "");
+    if (!el || el.dataset.key !== key) {
+      const next = document.createElement("span");
+      next.className = "spark-pip spark-" + source.kind;
+      next.dataset.key = key;
+      if (faction) next.style.setProperty("--spark-color", faction.color);
+      if (card && source.kind === "conduit") {
+        const img = getCachedImage(card.name);
+        if (img) {
+          next.innerHTML = `<img src="${img}" alt="" draggable="false" data-card-art="${escapeHtml(card.name)}" />`;
+        } else next.textContent = faction?.emblem || "◆";
+      } else {
+        next.innerHTML = source.kind === "well"
+          ? '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2c3 4 5 7 5 10a5 5 0 0 1-10 0c0-3 2-6 5-10z" fill="currentColor"/></svg>'
+          : source.kind === "weaver"
+          ? '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 16C3 7 8 3 17 3c0 9-4 14-13 14M4 17l8-9" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>'
+          : source.kind === "pillar"
+          ? '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 4h10M7 5v10m6-10v10M4 16h12" fill="none" stroke="currentColor" stroke-width="2"/></svg>'
+          : "+";
+      }
+      if (el) el.replaceWith(next); else container.appendChild(next);
+      el = next;
+    }
+    const spent = i < used;
+    el.classList.toggle("is-used", spent);
+    const label = `${name}: ${spent ? "used" : "available"}`;
+    el.title = label;
+    el.setAttribute("aria-label", label);
+  });
+  while (container.children.length > sources.length) container.lastElementChild.remove();
+  container.classList.toggle("many", sources.length > 9);
+  container.classList.toggle("very-many", sources.length > 14);
+}
+
+function renderSparkBar(viewer, p, n) {
+  const title = $("hand-title");
+  if (!title.querySelector(".spark-summary")) {
+    title.innerHTML = `
+      <span class="spark-summary"><span class="spark-hand"></span><strong class="spark-count"></strong></span>
+      <span class="spark-pips" id="spark-pips" role="group" aria-label="Your Spark sources"></span>`;
+  }
+  const handName = viewer === 0 && engine.mode === "ai" ? "Hand" : p.name + "'s Hand";
+  title.querySelector(".spark-hand").textContent = `${handName} ${n}`;
+  const total = sparkSources(p).length;
+  title.querySelector(".spark-count").textContent = `Spark ${p.mana}/${total}`;
+  paintSparkPips(title.querySelector(".spark-pips"), p);
+
+  let vex = $("vex-spark-pips");
+  if (!vex) {
+    vex = document.createElement("span");
+    vex.id = "vex-spark-pips";
+    vex.className = "spark-pips";
+    vex.setAttribute("aria-label", "Opponent Spark sources");
+    $("p2-pill").appendChild(vex);
+  }
+  paintSparkPips(vex, engine.players[1]);
+  vex.classList.toggle("hidden", sparkSources(engine.players[1]).length === 0);
 }
 
 function confirmInstantOrSelfSpell(viewer, idx) {

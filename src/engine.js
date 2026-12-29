@@ -314,6 +314,9 @@ export class HexMagicEngine {
     }
     const weaverSpark = this.units.filter(u => u.owner === this.activePlayer && u.isCombatant && !u.pacified && u.keywords.includes("sparkweaver")).length;
     p.mana = p.lands + p.manaRocks + leyMana + weaverSpark;
+    // Display metadata only; these fields do not affect the rules.
+    p.sparkWells = leyMana;
+    p.sparkWeavers = weaverSpark;
     if (leyMana > 0) this.addLog(`${p.name} gained +${leyMana} Wellspring Spark!`);
   }
 
@@ -327,6 +330,7 @@ export class HexMagicEngine {
     if (!card || card.type !== "conduit") return { ok: false, reason: "Not a Conduit." };
 
     p.hand.splice(handIdx, 1);
+    p.conduitNames = [...(p.conduitNames || []), card.name];
     p.lands++;
     p.mana++;
     p.landPlayedThisTurn = true;
@@ -470,7 +474,8 @@ export class HexMagicEngine {
     } else if (card.type === "pillar") {
       const hex = target && !this.isOccupied(target.c, target.r) ? target : this.getDeploymentHexes(caster)[0];
       if (card.effect === "anthem") me.anthems++;
-      if (card.effect === "mana_rock") { me.manaRocks += (card.manaAmt || 1); me.mana += (card.manaAmt || 1); }
+      if (card.effect === "mana_rock") { for (let i = 0; i < (card.manaAmt || 1); i++) (me.sparkRocks ||= []).push(card.name);
+          me.manaRocks += (card.manaAmt || 1); me.mana += (card.manaAmt || 1); }
       if (hex) {
         this.units.push({
           id: this.nextUid++, owner: caster, card, c: hex.c, r: hex.r,

@@ -1408,7 +1408,9 @@ for (const c of RAW_CARDS) {
 export const DEFAULT_P1_DECK = FACTIONS.Solari.deckName;
 export const DEFAULT_P2_DECK = FACTIONS.Cinder.deckName;
 
-// ---------- Procedural Original SVG Card Art ----------
+// ---------- Painted Card Art with SVG Fallback ----------
+let CARD_ART = {};
+export function registerCardArt(map) { CARD_ART = map; }
 const artCache = new Map();
 
 function hashStr(str) {
@@ -1503,6 +1505,12 @@ function figureSvg(card, accent, primary) {
 }
 
 export function generateCardArt(card) {
+  if (!card) return null;
+  if (Object.hasOwn(CARD_ART, card.name)) return CARD_ART[card.name];
+  return generateSvgCardArt(card);
+}
+
+export function generateSvgCardArt(card) {
   if (!card) return null;
   if (artCache.has(card.name)) return artCache.get(card.name);
   const f = FACTIONS[card.faction] || FACTIONS.Solari;

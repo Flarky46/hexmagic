@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⬡</text></svg>" />
   <title>HexMagic: Shardreach — Play vs Vex</title>
-  <script type="module" crossorigin src="./assets/index-DXYjJATs.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-rmoPfOqf.css">
+  <script type="module" crossorigin src="./assets/index-BRgdraqU.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-iG6v-5qG.css">
 </head>
 <body>
   <div id="app">
@@ -107,14 +107,17 @@
     <div id="card-preview" class="hidden" role="dialog" aria-modal="false" aria-label="Card preview">
       <div class="cp-backdrop" id="cp-backdrop"></div>
       <div class="cp-card">
+        <div class="cp-head">
+          <span class="cp-name" id="cp-name"></span>
+          <span class="cp-cmc" id="cp-cmc"></span>
+        </div>
         <div class="cp-art-wrap" id="cp-art-wrap"></div>
         <div class="cp-body">
-          <div class="cp-head">
-            <span class="cp-name" id="cp-name"></span>
-            <span class="cp-cmc" id="cp-cmc"></span>
-          </div>
           <div class="cp-sub" id="cp-sub"></div>
-          <div class="cp-text" id="cp-text"></div>
+          <div class="cp-textbox">
+            <div class="cp-text" id="cp-text"></div>
+            <div class="cp-stats hidden" id="cp-stats"></div>
+          </div>
           <div class="cp-actions" id="cp-actions"></div>
         </div>
       </div>

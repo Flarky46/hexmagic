@@ -1,10 +1,13 @@
 // HexMagic UI & Game Loop Controller (Play vs Vex)
-import { PRESET_DECKS, DEFAULT_P1_DECK, DEFAULT_P2_DECK, FACTIONS, buildDeckFromList, getCachedImage, getCardTypeLabel, formatKeywords } from "./cards.js";
+import { PRESET_DECKS, DEFAULT_P1_DECK, DEFAULT_P2_DECK, FACTIONS, buildDeckFromList, getCachedImage, getCardTypeLabel, formatKeywords, generateSvgCardArt, BUILTIN_CARDS, registerCardArt } from "./cards.js";
+import { CARD_ART } from "./cardArt.js";
 import { HexMagicEngine, LEYLINES } from "./engine.js";
 import { HexScene3D, hexToWorld } from "./scene3d.js";
 import { gameAudio } from "./audio.js";
 import { TUTORIAL_STEPS, TUTORIAL_SEEN_KEY } from "./tutorial.js";
 import { snapshotForNarration, narrateStep } from "./narration.js";
+
+registerCardArt(CARD_ART);
 
 let engine = null;
 let scene3d = null;
@@ -445,7 +448,7 @@ function render() {
   if (engine.stack.length > 0) {
     sp.classList.remove("hidden");
     $("stack-items").innerHTML = engine.stack.slice().reverse().map((it, idx) =>
-      `<div class="stack-item"><strong>#${engine.stack.length - idx} ${it.card.name}</strong><br/><span style="color:#cbd5e1">${engine.players[it.caster].name}</span></div>`
+      `<div class="stack-item">${getCachedImage(it.card.name) ? `<img class="stack-art" src="${getCachedImage(it.card.name)}" alt="" data-card-art="${escapeHtml(it.card.name)}" />` : ""}<strong>#${engine.stack.length - idx} ${it.card.name}</strong><br/><span style="color:#cbd5e1">${engine.players[it.caster].name}</span></div>`
     ).join("");
   } else {
     sp.classList.add("hidden");
@@ -529,13 +532,16 @@ function renderHand() {
       : (card.type === "planeswalker" ? `<span class="card-pt">PW ${card.loyalty || card.toughness}</span>` : "");
 
     tile.innerHTML = `
-      ${imgUrl ? `<img class="card-bg" src="${imgUrl}" alt="" />` : ""}
       <div class="card-top">
         <span class="card-name">${card.name}</span>
-        ${card.type !== "conduit" ? `<span class="card-cmc">${card.cmc}</span>` : ""}
+        ${card.type !== "conduit" ? `<span class="card-cmc">${card.cmc}</span>` : `<span class="card-cmc card-cmc-conduit" aria-label="Conduit">◆</span>`}
       </div>
+      <div class="card-art-window">
+        ${imgUrl ? `<img class="card-bg" src="${imgUrl}" alt="" data-card-art="${escapeHtml(card.name)}" draggable="false" />` : ""}
+      </div>
+      <div class="card-type">${getCardTypeLabel(card.type)}</div>
       <div class="card-foot">
-        <span class="card-type">${getCardTypeLabel(card.type)}</span>
+        <span class="card-rules">${escapeHtml(card.text || "")}</span>
         ${ptHtml}
       </div>
     `;
@@ -596,13 +602,20 @@ function showCardPreview(card, idx) {
 
   const img = getCachedImage(card.name);
   $("cp-art-wrap").innerHTML = img
-    ? `<img class="cp-art" src="${img}" alt="${escapeHtml(card.name)}" />`
+    ? `<img class="cp-art" src="${img}" alt="${escapeHtml(card.name)}" data-card-art="${escapeHtml(card.name)}" />`
     : `<div class="cp-art-fallback">${escapeHtml(card.name)}</div>`;
   $("cp-name").textContent = card.name;
   $("cp-cmc").textContent = card.type === "conduit" ? "CONDUIT" : String(card.cmc);
   const fInfo = FACTIONS[card.faction];
   const cpCard = document.querySelector("#card-preview .cp-card");
-  if (cpCard && fInfo) cpCard.style.borderColor = fInfo.color;
+  if (cpCard && fInfo) {
+    cpCard.style.borderColor = fInfo.color;
+    cpCard.style.setProperty("--faction-color", fInfo.color);
+  }
+  const cpStats = $("cp-stats");
+  cpStats.classList.toggle("hidden", card.type !== "champion");
+  cpStats.innerHTML = card.type === "champion"
+    ? `<span>Might / Vitality</span><strong>${card.power}/${card.toughness}</strong>` : "";
   const stats = card.type === "champion"
     ? ` · ${card.power}/${card.toughness} · Mv ${card.move ?? 2}${(card.range || 1) > 1 ? " · Rng " + card.range : ""}`
     : "";
@@ -957,7 +970,7 @@ function setInspectorVisible(visible) {
 
 function showInspectorForCard(card, handIdx = null) {
   const img = getCachedImage(card.name);
-  $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${card.name}" />` : "";
+  $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${escapeHtml(card.name)}" data-card-art="${escapeHtml(card.name)}" />` : "";
   $("insp-meta").innerHTML = `<strong>${card.name}</strong> <span class="insp-sub">(${card.type}${card.cmc ? `, CMC ${card.cmc}` : ""})</span><br/><span class="insp-text">${card.text || ""}</span>`;
 
   const acts = $("insp-actions");
@@ -1008,7 +1021,7 @@ function showInspectorForCard(card, handIdx = null) {
 
 function showInspectorForUnit(u) {
   const img = getCachedImage(u.card.name);
-  $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${u.card.name}" />` : "";
+  $("insp-img-wrap").innerHTML = img ? `<img src="${img}" alt="${escapeHtml(u.card.name)}" data-card-art="${escapeHtml(u.card.name)}" />` : "";
   const p = engine.getUnitPower(u), t = engine.getUnitToughness(u);
   const status = [
     u.sick ? "Unsettled" : "Ready",
@@ -1124,7 +1137,10 @@ function renderBattlePlate(elId, name, owner, power, hp, maxHp, badge = "") {
   const ownerCls = owner === 0 ? "p-you" : "p-vex";
   const ownerTxt = owner === 0 ? (engine.mode === "ai" ? "YOU" : "P1") : (engine.mode === "ai" ? "VEX" : "P2");
   el.className = "battle-plate " + ownerCls;
+  const battleArt = getCachedImage(name);
+  el.classList.toggle("has-art", !!battleArt);
   el.innerHTML =
+    (battleArt ? '<img class="bp-art" src="' + battleArt + '" alt="" data-card-art="' + escapeHtml(name) + '" />' : '') +
     '<div class="bp-top"><span class="bp-who">' + ownerTxt + '</span>' + (badge ? '<span class="bp-badge">' + escapeHtml(badge) + '</span>' : '') + '</div>' +
     '<div class="bp-name">' + escapeHtml(name) + '</div>' +
     '<div class="bp-bar-wrap"><div class="bp-bar" style="width:' + pct + '%"></div></div>' +
@@ -1993,6 +2009,16 @@ function renderOpponentFeed() {
   paint();
   while (count > 1 && list.scrollHeight > list.clientHeight + 1) { count--; paint(); }
 }
+
+// If a painted image cannot be loaded, retain the original SVG artwork.
+document.addEventListener("error", (event) => {
+  const img = event.target;
+  if (!(img instanceof HTMLImageElement) || !img.dataset.cardArt || img.dataset.fallback) return;
+  const card = BUILTIN_CARDS[img.dataset.cardArt];
+  if (!card) return;
+  img.dataset.fallback = "1";
+  img.src = generateSvgCardArt(card);
+}, true);
 
 function escapeHtml(s) {
   return String(s).replace(/[&<>"]/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[ch]));

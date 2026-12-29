@@ -60,16 +60,16 @@ function makeGrassTexture(seed = 1) {
   const ctx = canvas.getContext("2d");
   let n = seed * 9973 + 17;
   const rnd = () => { n = (n * 16807) % 2147483647; return (n - 1) / 2147483646; };
-  ctx.fillStyle = "#6fad45";
+  ctx.fillStyle = "#527f50";
   ctx.fillRect(0, 0, 128, 128);
   for (let i = 0; i < 900; i++) {
     const x = rnd() * 128, y = rnd() * 128;
     const g = 120 + Math.floor(rnd() * 80);
-    ctx.fillStyle = `rgba(${40 + Math.floor(rnd() * 40)}, ${g}, ${30 + Math.floor(rnd() * 30)}, ${0.25 + rnd() * 0.45})`;
+    ctx.fillStyle = `rgba(${35 + Math.floor(rnd() * 28)}, ${Math.floor(g * 0.73)}, ${45 + Math.floor(rnd() * 25)}, ${0.25 + rnd() * 0.45})`;
     ctx.fillRect(x, y, 1 + rnd() * 2, 2 + rnd() * 4);
   }
   for (let i = 0; i < 18; i++) {
-    ctx.fillStyle = rnd() > 0.5 ? "rgba(244, 214, 90, 0.75)" : "rgba(236, 240, 220, 0.7)";
+    ctx.fillStyle = rnd() > 0.5 ? "rgba(190, 164, 100, 0.5)" : "rgba(160, 174, 180, 0.45)";
     ctx.beginPath();
     ctx.arc(rnd() * 128, rnd() * 128, 1.1, 0, Math.PI * 2);
     ctx.fill();
@@ -87,10 +87,10 @@ function makeSkyTexture() {
   canvas.height = 256;
   const ctx = canvas.getContext("2d");
   const g = ctx.createLinearGradient(0, 0, 0, 256);
-  g.addColorStop(0, "#7eb6e6");
-  g.addColorStop(0.45, "#b7d7ef");
-  g.addColorStop(0.72, "#e7efc8");
-  g.addColorStop(1, "#c5d89a");
+  g.addColorStop(0, "#10172e");
+  g.addColorStop(0.45, "#1d2547");
+  g.addColorStop(0.72, "#3b3555");
+  g.addColorStop(1, "#293347");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, 16, 256);
   const tex = new THREE.CanvasTexture(canvas);
@@ -99,6 +99,50 @@ function makeSkyTexture() {
   return tex;
 }
 
+
+let _nightGlowTexture = null;
+function nightGlowTexture() {
+  if (_nightGlowTexture) return _nightGlowTexture;
+  const c = document.createElement("canvas");
+  c.width = c.height = 128;
+  const ctx = c.getContext("2d");
+  const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+  g.addColorStop(0, "rgba(255,255,255,0.9)");
+  g.addColorStop(0.25, "rgba(255,255,255,0.48)");
+  g.addColorStop(0.6, "rgba(255,255,255,0.13)");
+  g.addColorStop(1, "rgba(255,255,255,0)");
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  _nightGlowTexture = new THREE.CanvasTexture(c);
+  _nightGlowTexture.colorSpace = THREE.SRGBColorSpace;
+  return _nightGlowTexture;
+}
+
+function addNightGlow(parent, color, size, y = 0.035, opacity = 0.4) {
+  const mat = new THREE.MeshBasicMaterial({
+    map: nightGlowTexture(), color, transparent: true, opacity,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+  });
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(size, size), mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = y;
+  mesh.renderOrder = 2;
+  parent.add(mesh);
+  return mesh;
+}
+
+function addGlowSprite(parent, color, size, x, y, z, opacity = 0.7) {
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: nightGlowTexture(), color, transparent: true, opacity,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+  }));
+  sp.position.set(x, y, z);
+  sp.scale.set(size, size, 1);
+  sp.renderOrder = 5;
+  parent.add(sp);
+  return sp;
+}
 
 const _dieTexCache = new Map();
 function getDieFaceTexture(val, tint = "normal") {
@@ -162,7 +206,7 @@ export class HexScene3D {
 
     this.scene = new THREE.Scene();
     this.scene.background = makeSkyTexture();
-    this.scene.fog = new THREE.Fog(0xc9ddb0, 28, 62);
+    this.scene.fog = new THREE.Fog(0x293047, 29, 60);
 
     const w = container.clientWidth || 800;
     const h = container.clientHeight || 600;
@@ -185,10 +229,10 @@ export class HexScene3D {
     this.resetCamera();
 
     // Lighting
-    const hemi = new THREE.HemisphereLight(0xe8f4ff, 0x6b8f3a, 1.25);
+    const hemi = new THREE.HemisphereLight(0xb8c6fa, 0x70647a, 1.85);
     this.scene.add(hemi);
 
-    const key = new THREE.DirectionalLight(0xfff7ed, 1.45);
+    const key = new THREE.DirectionalLight(0xc9d5ff, 1.75);
     key.position.set(8, 18, 10);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -200,13 +244,16 @@ export class HexScene3D {
     key.shadow.camera.bottom = -12;
     this.scene.add(key);
 
-    const rim = new THREE.DirectionalLight(0xffe7b0, 0.45);
+    this.battleFill = new THREE.DirectionalLight(0xffdcb0, 0);
+    this.scene.add(this.battleFill, this.battleFill.target);
+
+    const rim = new THREE.DirectionalLight(0x9b83d6, 0.85);
     rim.position.set(-10, 10, -8);
     this.scene.add(rim);
 
     // Tabletop grass plains surface
     const tableGeo = new THREE.PlaneGeometry(46, 36);
-    const tableMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(7), color: 0xffffff, roughness: 0.95, metalness: 0.0 });
+    const tableMat = new THREE.MeshStandardMaterial({ map: makeGrassTexture(7), color: 0x8c9bb0, roughness: 0.95, metalness: 0.0 });
     const table = new THREE.Mesh(tableGeo, tableMat);
     table.rotation.x = -Math.PI / 2;
     table.position.y = -0.18;
@@ -322,6 +369,26 @@ export class HexScene3D {
     const ringGeo = new THREE.RingGeometry(HEX_RADIUS * 0.72, HEX_RADIUS * 0.88, 6);
     ringGeo.rotateX(-Math.PI / 2);
 
+    // Thin moonlit rims separate adjacent hexes without changing picking.
+    const edgeVerts = [];
+    const edgePoint = (radius, i) => {
+      const angle = i * Math.PI / 3 + Math.PI / 6;
+      return [radius * Math.sin(angle), HEX_H / 2 + 0.006, radius * Math.cos(angle)];
+    };
+    for (let i = 0; i < 6; i++) {
+      const a = edgePoint(HEX_RADIUS * 0.955, i);
+      const b = edgePoint(HEX_RADIUS * 0.955, i + 1);
+      const c = edgePoint(HEX_RADIUS * 0.905, i + 1);
+      const d = edgePoint(HEX_RADIUS * 0.905, i);
+      edgeVerts.push(...a, ...b, ...c, ...a, ...c, ...d);
+    }
+    const edgeGeo = new THREE.BufferGeometry();
+    edgeGeo.setAttribute("position", new THREE.Float32BufferAttribute(edgeVerts, 3));
+    const edgeMat = new THREE.MeshBasicMaterial({
+      color: 0xb8c6ce, transparent: true, opacity: 0.52,
+      side: THREE.DoubleSide, depthWrite: false,
+    });
+
     for (let c = 0; c < COLS; c++) {
       for (let r = 0; r < ROWS; r++) {
         if (!inBoard(c, r)) continue;
@@ -330,11 +397,11 @@ export class HexScene3D {
         const d1 = hexDist({ c, r }, P1_TOWER);
         const d2 = hexDist({ c, r }, P2_TOWER);
 
-        let baseColor = 0x7cb342;
-        if (d1 <= 2) baseColor = 0x6aa84f;
-        else if (d2 <= 2) baseColor = 0x8fbc5a;
-        if ((c + r) % 2 === 0) baseColor = shadeHex(baseColor, 0.92);
-        if (isLey) baseColor = 0x3f9a78;
+        let baseColor = 0xb5d6a8;
+        if (d1 <= 2) baseColor = 0xa5cbb2;
+        else if (d2 <= 2) baseColor = 0xc4d5a2;
+        if ((c + r) % 2 === 0) baseColor = shadeHex(baseColor, 0.91);
+        if (isLey) baseColor = 0x8fd6bd;
 
         const topMat = new THREE.MeshStandardMaterial({
           map: makeGrassTexture(c * 13 + r * 7 + 3),
@@ -344,12 +411,15 @@ export class HexScene3D {
           emissive: new THREE.Color(0x000000),
           emissiveIntensity: 0.45,
         });
-        const sideMat = new THREE.MeshStandardMaterial({ color: 0x6b4a2a, roughness: 0.95, metalness: 0.0 });
+        const sideMat = new THREE.MeshStandardMaterial({ color: 0x49382c, roughness: 0.95, metalness: 0.0 });
         const mat = [sideMat, topMat, sideMat];
         const mesh = new THREE.Mesh(hexGeo, mat);
         mesh.position.set(pos.x, 0, pos.z);
         mesh.receiveShadow = true;
         mesh.userData = { c, r, baseColor, isLey, topMat };
+        const edge = new THREE.Mesh(edgeGeo, edgeMat);
+        edge.raycast = () => {};
+        mesh.add(edge);
         this.scene.add(mesh);
         this.hexMeshes.set(`${c},${r}`, mesh);
         this.hexPickables.push(mesh);
@@ -401,6 +471,22 @@ export class HexScene3D {
           label.position.set(0, 0.56, -0.78);
           leyGrp.add(label);
 
+          addNightGlow(leyGrp, 0xffb65c, 3.0, 0.04, 0.48);
+          addNightGlow(leyGrp, 0x4de8d0, 1.8, 0.045, 0.35);
+          const wellLight = new THREE.PointLight(0xffbd78, 3.2, 4.2, 1.2);
+          wellLight.position.set(0, 1.1, 0);
+          leyGrp.add(wellLight);
+          for (let k = 0; k < 3; k++) {
+            const ang = (k * Math.PI * 2) / 3 + 0.4;
+            const lantern = new THREE.Mesh(
+              new THREE.OctahedronGeometry(0.085, 4),
+              new THREE.MeshBasicMaterial({ color: 0xffd28a })
+            );
+            lantern.position.set(Math.cos(ang + 1.05) * 0.87, 0.2, Math.sin(ang + 1.05) * 0.87);
+            leyGrp.add(lantern);
+            addGlowSprite(leyGrp, 0xffb45e, 0.65, lantern.position.x, lantern.position.y, lantern.position.z, 0.75);
+          }
+
           this.scene.add(leyGrp);
           this.leylineRefs.push({ c, r, grp: leyGrp, rMat, poolMat, pulseRing, pulseMat, crystalOrbit, crystals, label, lastOwner: -2 });
         }
@@ -410,15 +496,15 @@ export class HexScene3D {
 
   buildScenery() {
     const group = new THREE.Group();
-    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x6b4423, roughness: 0.9 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x514035, roughness: 0.9 });
     const leafMats = [
-      new THREE.MeshStandardMaterial({ color: 0x2f6b32, roughness: 0.85 }),
-      new THREE.MeshStandardMaterial({ color: 0x3d7a38, roughness: 0.85 }),
-      new THREE.MeshStandardMaterial({ color: 0x245c2c, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0x244f3b, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0x2e5c43, roughness: 0.85 }),
+      new THREE.MeshStandardMaterial({ color: 0x1e4438, roughness: 0.85 }),
     ];
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0x8d8a7a, roughness: 0.95 });
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0x3f7d34, roughness: 0.9 });
-    const hillMat = new THREE.MeshStandardMaterial({ color: 0x6f9a48, roughness: 1 });
+    const rockMat = new THREE.MeshStandardMaterial({ color: 0x696b79, roughness: 0.95 });
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0x2c543e, roughness: 0.9 });
+    const hillMat = new THREE.MeshStandardMaterial({ color: 0x354c46, roughness: 1 });
 
     const tree = (x, z, scale, leaf) => {
       const t = new THREE.Group();
@@ -483,7 +569,7 @@ export class HexScene3D {
 
       const teamColor = idx === 0 ? 0x3b82f6 : 0xef4444;
       const glowColor = idx === 0 ? 0x60a5fa : 0xf87171;
-      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.65, metalness: 0.25 });
+      const stoneMat = new THREE.MeshStandardMaterial({ color: 0x596079, roughness: 0.65, metalness: 0.25 });
       const trimMat = new THREE.MeshStandardMaterial({ color: teamColor, emissive: teamColor, emissiveIntensity: 0.25, roughness: 0.35, metalness: 0.4 });
       const crystalMat = new THREE.MeshStandardMaterial({ color: glowColor, emissive: glowColor, emissiveIntensity: 0.9, roughness: 0.2 });
 
@@ -507,6 +593,30 @@ export class HexScene3D {
 
       const manaGroup = new THREE.Group();
       grp.add(manaGroup);
+
+      // Warm Citadel braziers; team-colored crystals remain distinct.
+      addNightGlow(grp, 0xffa94d, 3.8, 0.035, 0.62);
+      const towerLight = new THREE.PointLight(0xffb366, 5.5, 5.5, 1.2);
+      towerLight.position.set(0, 1.65, 0);
+      grp.add(towerLight);
+      for (const sx of [-1, 1]) {
+        const post = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.09, 0.13, 0.8, 6),
+          new THREE.MeshStandardMaterial({ color: 0x69513b, roughness: 0.7, metalness: 0.3 })
+        );
+        post.position.set(sx * 0.66, 0.4, 0);
+        grp.add(post);
+        const bowl = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.1, 0.16, 6), post.material);
+        bowl.position.set(sx * 0.66, 0.84, 0);
+        grp.add(bowl);
+        const flame = new THREE.Mesh(
+          new THREE.ConeGeometry(0.12, 0.32, 6),
+          new THREE.MeshBasicMaterial({ color: 0xffcf78 })
+        );
+        flame.position.set(sx * 0.66, 1.06, 0);
+        grp.add(flame);
+        addGlowSprite(grp, 0xffa940, 1.15, sx * 0.66, 1.05, 0, 0.85);
+      }
 
       const label = idx === 0 ? "YOU · 20 HP" : "VEX · 20 HP";
       const hpSprite = makeTextSprite(label, idx === 0 ? "#1e3a8a" : "#7f1d1d", idx === 0 ? "#60a5fa" : "#f87171", "#ffffff", 1.28);
@@ -1237,6 +1347,11 @@ export class HexScene3D {
     const lookTarget = mid.clone();
     lookTarget.y = 0.82;
 
+    // Gentle warm fill keeps combatants and dice readable during the close-up.
+    this.battleFill.target.position.copy(mid);
+    this.battleFill.position.copy(mid).addScaledVector(side, 3).add(new THREE.Vector3(0, 4, 0));
+    this.battleFill.intensity = 0.45;
+
     this.battleCam.focusMid = mid.clone();
     this.battleCam.camSide = side.clone();
     this.battleCam.fightDir = dir.clone();
@@ -1246,6 +1361,7 @@ export class HexScene3D {
   }
 
   exitBattleCamera(immediate = false) {
+    if (this.battleFill) this.battleFill.intensity = 0;
     this.clearBattleDice();
     if (!this.battleCam.active) {
       if (immediate && this.battleCam.returning) {
@@ -1307,11 +1423,17 @@ export class HexScene3D {
       landPos.y = HEX_H / 2 + size / 2 + 0.04;
 
       const geo = new THREE.BoxGeometry(size, size, size);
-      const mats = DIE_FACE_ORDER.map(v => new THREE.MeshStandardMaterial({
-        map: getDieFaceTexture(v, "normal"),
-        roughness: 0.32,
-        metalness: 0.05,
-      }));
+      const mats = DIE_FACE_ORDER.map(v => {
+        const tex = getDieFaceTexture(v, "normal");
+        return new THREE.MeshStandardMaterial({
+          map: tex,
+          emissive: 0xffffff,
+          emissiveMap: tex,
+          emissiveIntensity: 0.32,
+          roughness: 0.32,
+          metalness: 0.05,
+        });
+      });
       const mesh = new THREE.Mesh(geo, mats);
       mesh.castShadow = true;
 
@@ -1355,8 +1477,9 @@ export class HexScene3D {
     const faceIdx = DIE_FACE_ORDER.indexOf(item.d.val);
     if (faceIdx >= 0 && Array.isArray(item.mesh.material)) {
       item.mesh.material[faceIdx].map = getDieFaceTexture(item.d.val, tint);
-      item.mesh.material[faceIdx].emissive = new THREE.Color(item.d.crit ? 0xf59e0b : (item.d.hit ? 0x16a34a : 0x000000));
-      item.mesh.material[faceIdx].emissiveIntensity = item.d.crit ? 0.35 : (item.d.hit ? 0.22 : 0);
+      item.mesh.material[faceIdx].emissiveMap = item.mesh.material[faceIdx].map;
+      item.mesh.material[faceIdx].emissive = new THREE.Color(0xffffff);
+      item.mesh.material[faceIdx].emissiveIntensity = 0.42;
       item.mesh.material[faceIdx].needsUpdate = true;
     }
     item.haloMat.opacity = item.d.hit ? 0.92 : 0.45;

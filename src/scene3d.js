@@ -144,6 +144,61 @@ function addGlowSprite(parent, color, size, x, y, z, opacity = 0.7) {
   return sp;
 }
 
+let _spentTexture = null;
+let _spentArc = null;
+function spentArcGeometry() {
+  if (_spentArc) return _spentArc;
+  const positions = [];
+  for (let i = 0; i < 8; i++) {
+    const a0 = i * Math.PI / 4 + 0.10;
+    const a1 = (i + 1) * Math.PI / 4 - 0.10;
+    const pts = [[0.66, a0], [0.77, a0], [0.77, a1], [0.66, a1]].map(([r, a]) => [Math.cos(a) * r, Math.sin(a) * r, 0]);
+    for (const j of [0, 1, 2, 0, 2, 3]) positions.push(...pts[j]);
+  }
+  _spentArc = new THREE.BufferGeometry();
+  _spentArc.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+  return _spentArc;
+}
+function spentMarker() {
+  if (!_spentTexture) {
+    const c = document.createElement("canvas");
+    c.width = 256; c.height = 88;
+    const x = c.getContext("2d");
+    x.fillStyle = "rgba(27,24,32,0.96)";
+    x.strokeStyle = "#f3d39a";
+    x.lineWidth = 5;
+    x.beginPath(); x.roundRect(3, 3, 250, 82, 16); x.fill(); x.stroke();
+
+    // Hourglass icon
+    x.save();
+    x.translate(39, 44);
+    x.fillStyle = "#f3d39a";
+    x.strokeStyle = "#f3d39a";
+    x.lineWidth = 4;
+    x.beginPath();
+    x.moveTo(-13, -23); x.lineTo(13, -23); x.lineTo(13, -14);
+    x.lineTo(3, 0); x.lineTo(13, 14); x.lineTo(13, 23);
+    x.lineTo(-13, 23); x.lineTo(-13, 14); x.lineTo(-3, 0);
+    x.lineTo(-13, -14); x.closePath(); x.stroke();
+    x.beginPath(); x.moveTo(-8, 19); x.lineTo(0, 5); x.lineTo(8, 19); x.closePath(); x.fill();
+    x.restore();
+
+    x.fillStyle = "#fff0cc";
+    x.font = "900 43px system-ui, sans-serif";
+    x.textAlign = "center";
+    x.textBaseline = "middle";
+    x.fillText("SPENT", 152, 46);
+    _spentTexture = new THREE.CanvasTexture(c);
+    _spentTexture.colorSpace = THREE.SRGBColorSpace;
+  }
+  const marker = new THREE.Sprite(new THREE.SpriteMaterial({
+    map: _spentTexture, transparent: true, opacity: 0, depthWrite: false, depthTest: false,
+  }));
+  marker.scale.set(1.22, 0.42, 1);
+  marker.renderOrder = 21;
+  return marker;
+}
+
 const _dieTexCache = new Map();
 function getDieFaceTexture(val, tint = "normal") {
   const key = val + ":" + tint;
@@ -712,10 +767,20 @@ export class HexScene3D {
     if (fig.spin) this.animatedUnits.push({ type: "spin", obj: fig.spin, phase: unit.id });
     const badgeY = Math.max(1.62, (fig.top ?? 1.1) * 1.22 + (fig.flyer ? (fig.hover ?? 0.45) : 0) + 0.42);
 
-    if (unit.tapped) {
-      model.rotation.y += Math.PI / 4;
-      model.rotation.z = -0.22;
+    // Rotate and slump only the figure; the team-colored base stays in place.
+    const spentPose = new THREE.Group();
+    spentPose.position.y = 0.14;
+    grp.remove(model);
+    model.position.y -= 0.14;
+    for (const a of this.animatedUnits) {
+      if (a.type === "flyer" && a.obj === model) a.baseY -= 0.14;
     }
+    spentPose.add(model);
+    grp.add(spentPose);
+    grp.userData.figureModel = model;
+    grp.userData.spentPose = spentPose;
+    grp.userData.spentMarkerY = Math.min(1.55, Math.max(1.15, badgeY - 0.25));
+    grp.userData.teamRing = teamRing;
     if (unit.pacified) {
       const pacRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.045, 6, 16), new THREE.MeshBasicMaterial({ color: 0xe2e8f0 }));
       pacRing.rotation.x = Math.PI / 2;
@@ -739,10 +804,11 @@ export class HexScene3D {
         ? `PW ${remT}${iconStr}`
         : `${effPower}/${remT}${iconStr}`;
       const bg = unit.sick ? "#334155" : (unit.owner === 0 ? "#1d4ed8" : "#b91c1c");
-      const border = unit.tapped ? "#64748b" : (unit.movedDist >= 2 ? "#facc15" : (canActNow ? "#4ade80" : (unit.owner === 0 ? "#93c5fd" : "#fca5a5")));
+      const border = unit.movedDist >= 2 ? "#facc15" : (canActNow ? "#4ade80" : (unit.owner === 0 ? "#93c5fd" : "#fca5a5"));
       const sp = makeTextSprite(tag, bg, border, "#ffffff", 0.72);
       sp.position.set(0, 0.36, -0.32);
       grp.add(sp);
+      grp.userData.spentStats = sp;
     } else {
       const sp = makeTextSprite("PILLAR", "#422006", "#facc15", "#fef08a", 0.66);
       sp.position.set(0, 0.42, -0.32);
@@ -820,7 +886,9 @@ export class HexScene3D {
       this.fxEngine = engine;
       this.fxRestoredAt = engine.restoredAt || 0;
       this.clearFx();
+      this.spentStates = new Map();
     }
+    if (!this.spentStates) this.spentStates = new Map();
     const pendingDeaths = new Set();
     if (!freshGame) {
       for (const ev of fxEvents) {
@@ -863,6 +931,10 @@ export class HexScene3D {
       model.userData.unitId = u.id;
       this.unitGroup.add(model);
       this.unitViews.set(u.id, { group: model, c: u.c, r: u.r });
+      this.syncSpentVisual(u, model, fxEvents, freshGame);
+    }
+    for (const id of this.spentStates.keys()) {
+      if (!liveIds.has(id)) this.spentStates.delete(id);
     }
 
     if (!freshGame) this.playFxEvents(fxEvents);
@@ -894,6 +966,139 @@ export class HexScene3D {
     while (engine.lastVfx.length > 0) {
       const v = engine.lastVfx.shift();
       if (v.hex && v.hex.c != null) this.spawnBurst(v.hex.c, v.hex.r, v.color || 0xf59e0b);
+    }
+  }
+
+  // ---------- Spent presentation, driven only by unit.tapped ----------
+  syncSpentVisual(u, grp, events, freshGame) {
+    const pose = grp.userData.spentPose;
+    if (!pose) return;
+    const tapped = !!u.tapped;
+    let st = this.spentStates.get(u.id);
+    if (!st || freshGame) {
+      st = { tapped, from: tapped ? 1 : 0, to: tapped ? 1 : 0, start: 0, waits: [] };
+      this.spentStates.set(u.id, st);
+    }
+
+    const attacks = events.filter(ev => ev.type === "attack" && ev.attackerId === u.id);
+    if (st.tapped !== tapped) {
+      st.tapped = tapped;
+      st.waits = tapped && !freshGame ? attacks.map(ev => ev.fxId) : [];
+    }
+    st.unit = u;
+
+    const materials = new Map();
+    grp.userData.figureModel.traverse(o => {
+      const list = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
+      for (const m of list) {
+        if (!m || !m.color || materials.has(m)) continue;
+        const color = m.color.clone();
+        const srgb = color.getStyle();
+        const lum = color.r * 0.2126 + color.g * 0.7152 + color.b * 0.0722;
+        // Keep the desaturated figure light enough to read on the night board.
+        const gray = Math.max(0.10, lum * 0.95);
+        const muted = new THREE.Color(gray * 1.02, gray * 1.02, gray * 1.08);
+        materials.set(m, {
+          color,
+          muted: color.clone().lerp(muted, 0.9),
+          emissive: m.emissive ? m.emissive.clone() : null,
+          intensity: m.emissiveIntensity,
+          srgb,
+        });
+      }
+    });
+
+    const marker = spentMarker();
+    const bounds = new THREE.Box3();
+    // Measure the upright figure relative to the unit group.
+    grp.updateMatrixWorld(true);
+    const model = grp.userData.figureModel;
+    model.traverse(o => {
+      if (!o.isMesh || !o.geometry) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const b = o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld);
+      bounds.union(b);
+    });
+    const origin = grp.getWorldPosition(new THREE.Vector3());
+    const top = bounds.isEmpty() ? grp.userData.spentMarkerY : bounds.max.y - origin.y;
+    marker.position.set(0, Math.max(1.05, top + 0.20), 0);
+    if (grp.userData.spentStats) grp.userData.spentStats.renderOrder = 22;
+    grp.add(marker);
+
+    // A broken amber arc on the ground reinforces the upright marker.
+    const arc = new THREE.Mesh(
+      spentArcGeometry(),
+      new THREE.MeshBasicMaterial({ color: 0xf0c77b, side: THREE.DoubleSide, transparent: true, opacity: 0, depthWrite: false })
+    );
+    arc.rotation.x = -Math.PI / 2;
+    arc.position.y = 0.035;
+    arc.raycast = () => {};
+    marker.raycast = () => {};
+    grp.add(arc);
+
+    st.grp = grp;
+    st.marker = marker;
+    st.arc = arc;
+    st.materials = materials;
+    st.applied = -1;
+    this.applySpentVisual(st, performance.now());
+  }
+
+  spentVisualValue(st, now) {
+    if (!st.start) return st.to;
+    const k = Math.min(1, Math.max(0, (now - st.start) / 420));
+    const e = k * k * (3 - 2 * k);
+    const value = st.from + (st.to - st.from) * e;
+    if (k >= 1) st.start = 0;
+    return value;
+  }
+
+  applySpentVisual(st, now) {
+    const v = this.spentVisualValue(st, now);
+    if (v === st.applied) return;
+    st.applied = v;
+    const grp = st.grp;
+    const pose = grp.userData.spentPose;
+    const owner = st.unit.owner;
+    pose.rotation.order = "ZXY";
+    pose.rotation.set(0.12 * v, (owner === 0 ? 1 : -1) * Math.PI / 2 * v, (owner === 0 ? -0.38 : 0.38) * v);
+    pose.scale.set(1, 1 - 0.12 * v, 1);
+
+    for (const [m, orig] of st.materials) {
+      m.color.copy(orig.color).lerp(orig.muted, v);
+      if (orig.emissive) {
+        m.emissive.copy(orig.emissive).lerp(orig.muted, v * 0.8);
+        m.emissiveIntensity = orig.intensity * (1 - 0.75 * v);
+      }
+    }
+    st.marker.material.opacity = v;
+    st.marker.visible = v > 0.001;
+    st.arc.material.opacity = 0.9 * v;
+    st.arc.visible = v > 0.001;
+  }
+
+  updateSpentVisuals() {
+    if (!this.spentStates) return;
+    const now = performance.now();
+    const inBattle = !!(this.battleCam && this.battleCam.active);
+    for (const st of this.spentStates.values()) {
+      if (st.waits.length) {
+        // Keep the fighter upright until every queued close-up has finished.
+        const waiting = inBattle || st.waits.some(id => this.pendingAttacks.has(id));
+        if (waiting) continue;
+        st.waits = [];
+      }
+      const target = st.unit.tapped ? 1 : 0;
+      if (st.to !== target) {
+        st.from = this.spentVisualValue(st, now);
+        st.to = target;
+        st.start = now;
+      }
+      this.applySpentVisual(st, now);
+    }
+    // Keep close-ups uncluttered, including labels from earlier turns.
+    for (const st of this.spentStates.values()) {
+      st.marker.visible = !inBattle && st.applied > 0.001;
     }
   }
 
@@ -1251,7 +1456,7 @@ export class HexScene3D {
     for (const [id, angle] of f) {
       const grp = this.viewGroup(id);
       if (!grp) continue;
-      const model = grp.children.find(c => c.userData && c.userData.figure);
+      const model = grp.userData.figureModel || grp.children.find(c => c.userData && c.userData.figure);
       if (!model) continue;
       if (!saved.has(model)) saved.set(model, { y: model.rotation.y, z: model.rotation.z });
       model.rotation.y = angle - grp.rotation.y;
@@ -1594,6 +1799,7 @@ export class HexScene3D {
     }
 
     const nowMs = performance.now();
+    this.updateSpentVisuals();
     if (this.battleCam.active) this.applyBattleFacing();
     if (this.battleCam.camTween) {
       const ct = this.battleCam.camTween;

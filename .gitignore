@@ -1,0 +1,21 @@
+# Dependencies and build output
+node_modules
+dist
+dist-ssr/
+*.local
+
+# Local environment and secrets
+.env
+.env.*
+
+# Logs and caches
+*.log
+.vite/
+coverage/
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp

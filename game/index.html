@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>⬡</text></svg>" />
+  <title>HexMagic: Shardreach — Play vs Vex</title>
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="canvas-wrap"></div>
+
+    <!-- Top HUD -->
+    <header id="hud-top">
+      <div class="player-pill p1" id="p1-pill">
+        <div class="p-name" id="p1-name">You</div>
+        <div class="p-stats"><span class="p-compact-name" id="p1-compact-name">You · </span><span id="p1-hp">20</span><span class="p-extra"> HP · <span id="p1-mana">0/0</span> Spark</span></div>
+      </div>
+
+      <div class="phase-center">
+        <div class="turn-label" id="turn-label">Turn 1 · Your Turn</div>
+        <div class="turn-compact" id="turn-compact">Turn 1 · Main 1</div>
+        <div class="phase-pills" id="phase-pills">
+          <span data-p="MAIN1">Main 1</span>
+          <span data-p="MOVE">Move</span>
+          <span data-p="COMBAT">Combat</span>
+          <span data-p="MAIN2">Main 2</span>
+        </div>
+      </div>
+
+      <div class="player-pill p2" id="p2-pill">
+        <div class="p-name" id="p2-name">Vex</div>
+        <div class="p-stats"><span class="p-compact-name" id="p2-compact-name">Vex · </span><span id="p2-hp">20</span><span class="p-extra"> HP · <span id="p2-mana">0/0</span> Spark</span></div>
+      </div>
+
+      <button id="btn-menu" class="menu-toggle" type="button" title="Menu" aria-label="Open menu" aria-expanded="false">☰</button>
+    </header>
+
+    <!-- Mobile Menu Dropdown -->
+    <nav id="mobile-menu" class="hidden" aria-label="Game menu">
+      <button id="m-btn-undo" type="button" disabled>↩ Undo</button>
+      <button id="m-btn-log" type="button">📜 Log</button>
+      <button id="m-btn-decks" type="button">🃏 Decks</button>
+      <button id="m-btn-rules" type="button">📖 Rules</button>
+      <button id="m-btn-tutorial" type="button">🎓 Tutorial</button>
+      <button id="m-btn-sound" type="button">🔊 Sound</button>
+      <button id="m-btn-cam" type="button">🎥 Reset view</button>
+    </nav>
+
+    <!-- Action Toolbar -->
+    <div id="toolbar">
+      <button id="btn-undo" class="btn-ghost" title="Undo your last move" disabled>↩ Undo</button>
+      <button id="btn-log" class="btn-ghost" title="Toggle Game Log">📜 Log</button>
+      <button id="btn-decks" class="btn-ghost" title="New Game & Decks">🃏 Decks</button>
+      <button id="btn-rules" class="btn-ghost" title="Quick Rules">📖</button>
+      <button id="btn-tutorial" class="btn-ghost" title="Replay the tutorial">🎓 Tutorial</button>
+      <button id="btn-cam" class="btn-ghost" title="Reset Camera">🎥</button>
+      <button id="btn-sound" class="btn-ghost" title="Turn sound on or off" aria-label="Toggle sound">🔊 Sound</button>
+      <button id="btn-next" class="btn-primary">Move →</button>
+    </div>
+
+    <!-- Vex action recap: short running list of what Vex did this turn -->
+    <aside id="opp-feed" class="hidden" aria-live="polite">
+      <div id="opp-feed-title">🤖 Vex's turn</div>
+      <ol id="opp-feed-list"></ol>
+      <div id="opp-feed-more" class="hidden"></div>
+    </aside>
+
+    <!-- Context Hint / Instant Response Banner -->
+    <div id="hint-banner" class="hidden">
+      <span id="hint-text"></span>
+      <span id="hint-actions"></span>
+    </div>
+
+    <!-- Spell Stack Panel -->
+    <div id="stack-panel" class="hidden">
+      <div class="stack-header">
+        <span>⚡ THE WEAVE</span>
+        <button id="btn-resolve-stack" class="btn-accent">Let Resolve</button>
+      </div>
+      <div id="stack-items"></div>
+    </div>
+
+    <!-- Dice Tray Overlay -->
+    <div id="dice-tray" class="hidden" title="Tap to dismiss"></div>
+
+    <!-- Pokemon-style Combat Battle HUD (shown during zoomed battle camera) -->
+    <div id="battle-hud" class="hidden" role="region" aria-label="Combat battle view">
+      <div class="battle-plates">
+        <div class="battle-plate" id="battle-att-plate"></div>
+        <div class="battle-vs" aria-hidden="true">VS</div>
+        <div class="battle-plate" id="battle-def-plate"></div>
+      </div>
+      <div class="battle-bar" id="battle-bar">
+        <div class="battle-bar-left">
+          <div class="battle-thresh" id="battle-thresh"></div>
+          <div class="battle-result" id="battle-result">Rolling 3D dice…</div>
+          <div class="battle-pills" id="battle-pills"></div>
+        </div>
+        <button id="btn-battle-skip" class="battle-skip" type="button">Skip ⏭</button>
+      </div>
+    </div>
+
+    <!-- Fanned Card Preview (big readable card with Play/Cast) -->
+    <div id="card-preview" class="hidden" role="dialog" aria-modal="false" aria-label="Card preview">
+      <div class="cp-backdrop" id="cp-backdrop"></div>
+      <div class="cp-card">
+        <div class="cp-head">
+          <span class="cp-name" id="cp-name"></span>
+          <span class="cp-cmc" id="cp-cmc"></span>
+        </div>
+        <div class="cp-art-wrap" id="cp-art-wrap"></div>
+        <div class="cp-body">
+          <div class="cp-sub" id="cp-sub"></div>
+          <div class="cp-textbox">
+            <div class="cp-text" id="cp-text"></div>
+            <div class="cp-stats hidden" id="cp-stats"></div>
+          </div>
+          <div class="cp-actions" id="cp-actions"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Card / Unit Inspector -->
+    <div id="inspector" class="hidden">
+      <button id="btn-close-insp" class="insp-close">✕</button>
+      <div id="insp-img-wrap"></div>
+      <div id="insp-meta"></div>
+      <div id="insp-actions"></div>
+    </div>
+
+    <!-- Readable Game Log Drawer (works on both mobile & desktop) -->
+    <div id="log-drawer" class="hidden">
+      <div class="log-head">
+        <span>📜 Battle Log</span>
+        <button id="btn-close-log" class="btn-mini">✕</button>
+      </div>
+      <div id="log-lines"></div>
+    </div>
+
+    <!-- Bottom Hand Drawer -->
+    <section id="hand-drawer">
+      <div id="hand-handle">
+        <span id="hand-title">Your Hand (7) · Spark: 0</span>
+        <button id="btn-toggle-hand" class="btn-mini">▼ Hide</button>
+      </div>
+      <div id="hand-cards"></div>
+    </section>
+
+    <!-- Victory Banner -->
+    <div id="victory-modal" class="modal hidden">
+      <div class="modal-card">
+        <h2 id="victory-title">Victory!</h2>
+        <p id="victory-sub"></p>
+        <div class="modal-foot" style="justify-content:center;gap:8px;">
+          <button id="btn-rematch" class="btn-primary">Play Again</button>
+          <button id="btn-change-decks" class="btn-ghost">Change Decks</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- New Game / Shardreach Faction Deck Picker -->
+    <div id="deck-modal" class="modal hidden">
+      <div class="modal-card modal-wide">
+        <div class="modal-head">
+          <h2>New Game &amp; Decks</h2>
+          <button class="btn-mini" data-close="deck-modal">✕</button>
+        </div>
+
+        <div class="mode-row">
+          <label>Opponent Mode</label>
+          <select id="sel-mode">
+            <option value="ai">🤖 Play vs Vex (AI)</option>
+            <option value="hotseat">👥 2-Player Hotseat (Same Device)</option>
+          </select>
+        </div>
+
+        <div class="deck-grid">
+          <div class="deck-col">
+            <label>Your Shardreach Order</label>
+            <select id="sel-p1-deck">
+              <option value="Solari — Dawnshield Phalanx">☀️ Solari — Dawnshield Phalanx</option>
+              <option value="Tideborn — Aether Current">🌊 Tideborn — Aether Current</option>
+              <option value="Hollow — Nightveil Syndicate">🌙 Hollow — Nightveil Syndicate</option>
+              <option value="Cinder — Forgebreak Raiders">🔥 Cinder — Forgebreak Raiders</option>
+              <option value="Verdant — Thornwood Stampede">🌿 Verdant — Thornwood Stampede</option>
+            </select>
+            <p class="deck-desc" id="p1-deck-desc">Disciplined shieldwall, empowering Pillars, Citadel-mending light, and winged paladins.</p>
+          </div>
+          <div class="deck-col">
+            <label>Vex's Shardreach Order</label>
+            <select id="sel-p2-deck">
+              <option value="Solari — Dawnshield Phalanx">☀️ Solari — Dawnshield Phalanx</option>
+              <option value="Tideborn — Aether Current">🌊 Tideborn — Aether Current</option>
+              <option value="Hollow — Nightveil Syndicate">🌙 Hollow — Nightveil Syndicate</option>
+              <option value="Cinder — Forgebreak Raiders" selected>🔥 Cinder — Forgebreak Raiders</option>
+              <option value="Verdant — Thornwood Stampede">🌿 Verdant — Thornwood Stampede</option>
+            </select>
+            <p class="deck-desc" id="p2-deck-desc">Relentless Swift raiders, direct-damage burn Surges, and Shove knockback to shatter blockers.</p>
+          </div>
+        </div>
+        <div id="import-status" class="import-status"></div>
+        <div class="modal-foot">
+          <button id="btn-start-decks" class="btn-primary">Start New Game</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Quick Rules Modal -->
+    <div id="rules-modal" class="modal hidden">
+      <div class="modal-card">
+        <div class="modal-head">
+          <h2>HexMagic Quick Rules</h2>
+          <button class="btn-mini" data-close="rules-modal">✕</button>
+        </div>
+        <div class="rules-body">
+          <ul>
+            <li><strong>Goal:</strong> Destroy Vex's <strong>Citadel</strong> (20 HP).</li>
+            <li><strong>Conduits &amp; Spark:</strong> Play 1 <strong>Conduit</strong> per turn in a Main Phase for +1 max <strong>Spark</strong>.</li>
+            <li><strong>💎 Wellsprings:</strong> Hold either glowing side hex with a Champion at the start of your turn for <strong>+1 bonus Spark</strong> (+2 for both).</li>
+            <li><strong>Turn Flow:</strong> Main 1 → Move → Combat → Main 2.</li>
+            <li><strong>Deploy:</strong> Champions and Pillars deploy on empty hexes within 2 hexes of your Citadel. New Champions are <strong>Unsettled</strong> until next turn unless they have <strong>Swift</strong>.</li>
+            <li><strong>Move &amp; Lock-In:</strong> Most Champions move 2 hexes. Ground units stop when stepping adjacent to an enemy (<strong>Lock-In</strong>). <strong>Soar</strong> flies over units; <strong>Blink</strong> teleports directly to any empty hex in range. Moving 2 hexes grants <strong>Charge (2+ to hit!)</strong>.</li>
+            <li><strong>Combat &amp; Blockers:</strong> Attackers declare targets first, then the defender assigns blockers (adjacent, or within 2 hexes if <strong>Volley</strong>). Only <strong>Soar</strong>, <strong>Snare</strong>, or Citadel Garrison defenders can block a Soar attacker.</li>
+            <li><strong>Combat Dice (d6):</strong> Roll dice equal to <strong>Might</strong>. Melee hits on <strong>3+</strong> (<strong>2+</strong> on Charge). <strong>Volley</strong> (range 2) hits on <strong>4+</strong> with no counter-strike. <strong>Every 6 is a Shatter for 2 dmg!</strong></li>
+            <li><strong>The Weave:</strong> Cast <strong>Surges</strong> any time—even on Vex's turn—to respond on The Weave (last-in, first-out).</li>
+            <li><strong>Key Keywords:</strong> <strong>Quickstrike</strong> (strikes first), <strong>Leech</strong> (heals Citadel), <strong>Bane</strong> (any damage fells), <strong>Overrun</strong> (excess damage hits Citadel), <strong>Sentinel</strong> (doesn't spend to attack), <strong>Aegis</strong> (untargetable by enemy spells), <strong>Shove</strong> (pushes surviving target 1 hex away), <strong>Sparkweaver</strong> (+1 Spark each turn).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <!-- Home splash screen (shown on launch) -->
+    <div id="splash" role="dialog" aria-modal="true" aria-labelledby="splash-title">
+      <div class="splash-card">
+        <div class="splash-hex" aria-hidden="true">⬡</div>
+        <h1 id="splash-title" class="splash-title">Hex<span>Magic</span></h1>
+        <p class="splash-tag">Shardreach · 5 Original Orders · Play vs Vex</p>
+        <button id="splash-start" class="splash-btn splash-start" type="button">▶ Start Game</button>
+        <button id="splash-tutorial" class="splash-btn splash-how" type="button">📖 How to Play</button>
+        <p class="splash-foot">Playtest build</p>
+      </div>
+    </div>
+
+    <!-- Launch tutorial (steps come from src/tutorial.js) -->
+    <div id="tutorial" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tut-title">
+      <div class="tut-card">
+        <div class="tut-top">
+          <span id="tut-count" class="tut-count">1 / 8</span>
+          <button id="tut-skip" class="tut-skip" type="button">Skip ✕</button>
+        </div>
+        <div class="tut-icon" id="tut-icon" aria-hidden="true">🏰</div>
+        <h2 id="tut-title" class="tut-title"></h2>
+        <p id="tut-text" class="tut-text"></p>
+        <div id="tut-dots" class="tut-dots" aria-hidden="true"></div>
+        <p class="tut-note">Skip anytime · Replay later from the menu (Tutorial)</p>
+        <div class="tut-nav">
+          <button id="tut-back" class="tut-back" type="button">← Back</button>
+          <button id="tut-next" class="tut-next" type="button">Next →</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

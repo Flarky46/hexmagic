@@ -1,0 +1,43 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{margin:0;background:#0b1020}</style>
+<script type="importmap">{ "imports": { "three": "/node_modules/three/build/three.module.js" } }</script></head>
+<body><script type="module">
+import * as THREE from "three";
+import { buildFigure } from "/src/models.js";
+const W = 1400, H = 900;
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setSize(W, H); document.body.appendChild(renderer.domElement);
+const scene = new THREE.Scene(); scene.background = new THREE.Color(0x0b1020);
+scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 1.15));
+const key = new THREE.DirectionalLight(0xfff7ed, 1.45); key.position.set(4, 10, 8); scene.add(key);
+const cam = new THREE.PerspectiveCamera(35, W / H, 0.1, 100);
+const elev = +(new URLSearchParams(location.search).get("e") || 0.5);
+cam.position.set(0, Math.sin(elev) * 16, Math.cos(elev) * 16); cam.lookAt(0, 0.6, 0);
+const cards = [
+ ["Llanowar Elves",{}],["Elvish Archers",{archetype:"archer"}],["Goblin Guide",{}],["Monastery Swiftspear",{}],["Kird Ape",{}],["Watchwolf",{}],
+ ["Gruul Spellbreaker",{}],["Shivan Dragon",{}],["Serra Angel",{}],["Baneslayer Angel",{}],["Wall of Omens",{}],["Prodigal Sorcerer",{colors:["U"]}],
+ ["Vampire Nighthawk",{}],["Typhoid Rats",{}],["Murderous Rider",{}],["Hellrider",{}],["Chandra, Torch of Defiance",{type:"planeswalker"}],["Cloudkin Seer",{}],
+ ["Runeclaw Bear",{archetype:"beast"}],["Elite Vanguard",{}],["Glorious Anthem",{type:"enchantment",archetype:"shrine"}],["Sol Ring",{type:"artifact",archetype:"relic"}],
+ ["Llanowar Elves",{}],["Goblin Guide",{}],
+];
+function label(text){const c=document.createElement("canvas");c.width=256;c.height=48;const x=c.getContext("2d");x.fillStyle="#fff";x.font="bold 22px sans-serif";x.textAlign="center";x.fillText(text,128,32);const s=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c)}));s.scale.set(1.6,0.3,1);return s;}
+cards.forEach(([name, extra], i) => {
+  const owner = i >= 22 ? 1 : 0;
+  const team = owner ? { color: 0xdc2626, glow: 0xf87171 } : { color: 0x2563eb, glow: 0x60a5fa };
+  const col = i % 6, row = Math.floor(i / 6);
+  const grp = new THREE.Group();
+  grp.position.set((col - 2.5) * 1.7, 0, (row - 1.5) * 1.9);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.56, 0.14, 18), new THREE.MeshStandardMaterial({ color: team.color }));
+  base.position.y = 0.07; grp.add(base);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.52, 0.64, 24), new THREE.MeshBasicMaterial({ color: team.glow, side: THREE.DoubleSide }));
+  ring.rotation.x = -Math.PI/2; ring.position.y = 0.02; grp.add(ring);
+  const f = buildFigure({ name, type: "creature", archetype: "warrior", keywords: [], ...extra }, team);
+  f.group.scale.set(1.42, 1.22, 1.42);
+  if (f.flyer) f.group.position.y = f.hover ?? 0.45;
+  f.group.rotation.y = +(new URLSearchParams(location.search).get("r") || 0);
+  grp.add(f.group);
+  const l = label(name + " [" + f.figure + "]"); l.position.y = -0.25; grp.add(l);
+  scene.add(grp);
+});
+renderer.render(scene, cam);
+window.__done = true;
+</script></body></html>
